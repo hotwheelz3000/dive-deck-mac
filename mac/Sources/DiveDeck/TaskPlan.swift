@@ -397,7 +397,14 @@ struct TaskTransfer {
         // A title, recipient or filter field alongside an editor is not proof
         // that a requested document body was entered.
         if role != "AXTextArea" && map.nodes.contains(where: { $0.info.role == "AXTextArea" }) { return false }
-        let number = writeNumber(step.milestone, checklist: checklist)
+        var number = writeNumber(step.milestone, checklist: checklist)
+        // Some models omit the checks array or combine reading and opening an
+        // app. Retain a receipt for the actual document body in that case.
+        // A generic result still needs an independent outcome review.
+        if number == nil, role == "AXTextArea", let milestone = step.milestone,
+           checklist?.items.contains(where: { $0.step == milestone && $0.check == .result }) == true {
+            number = milestone
+        }
         guard role == "AXTextArea" || requiresSource || number != nil else { return false }
         entries.append(Entry(application: map.name, role: role, readBack: step.value, step: number))
         return true

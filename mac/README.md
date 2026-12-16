@@ -62,7 +62,7 @@ Click the checklist in Live tuning or the step number in the floating panel. A f
 
 ## Talk while a task is running
 
-In **Act** with **Use model** on, leave the microphone on. Speak normally and pause for about two seconds between requests. You can also click **Finish** to end a phrase. There is no wake phrase. To type an update, press **Control–Space**, enter your correction and press Return. Press Esc to leave the draft and continue without sending it.
+In **Act** with **Use model** on, leave the microphone on. Speak normally and pause for about two seconds between requests. You can also click **Finish** to end a phrase. There is no wake phrase. To type an update, press **Control–Space**, enter your correction and press Return. Press Esc to leave the draft and continue without sending it. If the correction field is empty, a spoken correction lets the task continue. If you have already typed something, Dive Deck keeps the text and waits for Return or Esc before its next action.
 
 - If the target is wrong, try “No, use the other window.” When Dive Deck detects new words it can hold the next action, check the correction against the active request and plan again. An action already sent might still finish.
 - If a draft has just appeared, try “Use a sentence instead of a list. Keep the rest the same.” During the same task Dive Deck can revise the text it entered in a blank document. It checks the same app, window, field and exact previous text. If you edited that text, it leaves your version alone. A retry after the task stops needs a fresh target.

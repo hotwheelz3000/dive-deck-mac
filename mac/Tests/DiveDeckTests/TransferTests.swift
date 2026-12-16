@@ -76,6 +76,9 @@ private final class MapOnlyStub: URLProtocol {
                         let recent = try XCTUnwrap(data["recentConversation"] as? [[String: Any]])
                         XCTAssertEqual(recent.last?["outcome"] as? String, "verified")
                         answer = #"{"steps":["Read the result"],"needsWindow":false,"intent":"answer","continuePrevious":true}"#
+                    case "Put this forecast in a TextEdit report and highlight it.":
+                        // The optional check labels are missing from this plan.
+                        answer = #"{"steps":["Read the forecast","Open TextEdit","Write the report","Highlight the report"],"intent":"act","needsWindow":true,"needsOverlay":true,"transferText":true,"continuePrevious":false}"#
                     default:
                         answer = #"{"steps":["Read the forecast","Open TextEdit","Write the report in TextEdit","Highlight the report"],"checks":["read","launch","write","highlight"],"intent":"act","needsWindow":true,"needsOverlay":true,"transferText":true,"continuePrevious":false}"#
                     }
@@ -481,6 +484,68 @@ final class TransferTests: XCTestCase {
                 if !revised { XCTAssertTrue(center.result.contains("follow-up ran"), trace(center)) }
             }
         }
+    }
+
+    func testVoiceCanFinishAnEmptyTypedInterruptionWithAnUnlabelledPlan() async throws {
+        let fixture = TransferFixture()
+        fixture.draftWindow = true
+        let session = LiveSession()
+        let center = amendedChain(fixture, session: session)
+        defer { center.cancel() }
+        fixture.afterEntry = {
+            fixture.afterEntry = nil
+            center.setEditingUpdate(true)
+            XCTAssertTrue(center.editingUpdate)
+            center.submit("Actually use one sentence", source: .voice)
+        }
+        center.submit("Put this forecast in a TextEdit report and highlight it.")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while center.busy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(center.busy, trace(center))
+        XCTAssertFalse(center.editingUpdate)
+        XCTAssertEqual(fixture.written, ["Harbor forecast 17°C", "Harbor forecast is 17°C."], trace(center))
+        XCTAssertTrue(fixture.marked, trace(center))
+        XCTAssertTrue(center.log.entries.contains { $0.title == "Checklist complete" })
+        XCTAssertFalse(center.log.entries.contains { $0.title == "Verified step 3" },
+                       "A receipt for a general step cannot prove the whole outcome.")
+    }
+
+    func testVoiceCorrectionKeepsAnUnfinishedTypedUpdateOnHold() async throws {
+        let fixture = TransferFixture()
+        fixture.draftWindow = true
+        let session = LiveSession()
+        let center = amendedChain(fixture, session: session)
+        let voice = VoiceSession(log: center.log)
+        let suite = UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let inputs = InputController(voice: voice, commands: center, defaults: try XCTUnwrap(UserDefaults(suiteName: suite)),
+                                     listen: {})
+        inputs.setMicrophone(true)
+        defer { inputs.setMicrophone(false); center.cancel() }
+        let unsubmitted = "Then read it back"
+        fixture.afterEntry = {
+            fixture.afterEntry = nil
+            inputs.updateTypedDraft(unsubmitted)
+            let id = voice.beginSimulatedUtterance()
+            voice.receive("Actually use one sentence", final: true, id: id)
+        }
+        center.submit("Read this forecast, write a report in TextEdit, and highlight it.")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while center.busy && !center.result.hasPrefix("Paused while you type") && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(center.editingUpdate && center.busy, trace(center))
+        XCTAssertEqual(center.draft, unsubmitted)
+        XCTAssertEqual(fixture.written, ["Harbor forecast 17°C"])
+        XCTAssertFalse(fixture.marked)
+        XCTAssertTrue(center.log.entries.contains { $0.title == "Task redirected" })
+        center.draft = ""
+        center.submit(unsubmitted, source: .typed)
+        await center.waitForCommand()
+        XCTAssertEqual(fixture.written, ["Harbor forecast 17°C", "Harbor forecast is 17°C."])
+        XCTAssertTrue(fixture.marked)
+        XCTAssertEqual(center.result, "Model · I read it back.", trace(center))
+        XCTAssertEqual(center.log.entries.filter { $0.title == "Starting queued request" }.count, 1)
     }
 
     func testCorrectionAfterWriteNeedsUnchangedDraftAndKeepsHighlight() async throws {

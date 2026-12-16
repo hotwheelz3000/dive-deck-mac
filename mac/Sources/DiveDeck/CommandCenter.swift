@@ -560,6 +560,12 @@ final class CommandCenter: NSObject, ObservableObject {
             incoming.removeFirst()
             if update.intent == .queue { followUps.append(phrase) }
             pendingInputCount = incoming.count + followUps.count
+            // A spoken correction can finish an interruption that began by
+            // focusing the field. Protect any text still being composed.
+            if phrase.source == .voice, update.intent == .revise || update.intent == .replace,
+               editingUpdate, draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                setEditingUpdate(false)
+            }
             switch update.intent {
             case .ignore:
                 log.record(.decision, "Speech ignored", "No new instruction detected.", trace: phrase.trace)
@@ -610,7 +616,9 @@ final class CommandCenter: NSObject, ObservableObject {
                 task.redirectWindow = update.useWindowBehind == true
                 for item in current.checklist.items where affected.contains(item.step) {
                     if item.check == .read { task.transfer.invalidateReading(step: item.step) }
-                    if item.check == .write { task.transfer.redirectWrite(step: item.step) }
+                    if item.check == .write || task.drafts[item.step] != nil {
+                        task.transfer.redirectWrite(step: item.step)
+                    }
                     if item.check == .highlight { task.hasMarked = false }
                 }
                 task.feedback.redirected(steps: affected)
