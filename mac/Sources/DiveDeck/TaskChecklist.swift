@@ -6,7 +6,7 @@ struct TaskChecklist: Codable, Equatable {
     enum Check: String, Codable, CaseIterable { case launch, read, write, highlight, result }
     enum State: String, Codable { case pending, working, checking, verified, blocked }
     enum Proof: String, Codable {
-        case foreground, source, textReadBack, overlay, outcome
+        case foreground, source, textReadBack, overlay, elapsed, outcome
 
         var label: String {
             switch self {
@@ -14,6 +14,7 @@ struct TaskChecklist: Codable, Equatable {
             case .source: "Source captured"
             case .textReadBack: "Text read back"
             case .overlay: "Highlight displayed"
+            case .elapsed: "Time elapsed"
             case .outcome: "Outcome checked"
             }
         }
@@ -108,7 +109,7 @@ struct TaskChecklist: Codable, Equatable {
         guard items.indices.contains(i), items[i].state != .verified else { return false }
         switch (items[i].check, proof) {
         case (.launch, .foreground), (.read, .source), (.write, .textReadBack),
-             (.highlight, .overlay), (_, .outcome): break
+             (.highlight, .overlay), (.result, .elapsed), (_, .outcome): break
         default: return false
         }
         items[i].proof = proof
@@ -134,6 +135,17 @@ struct TaskReview: Equatable {
     let status: VideoEndpoint.Outcome
     var verified = [Int]()
     var missing = [Int]()
+
+    func withElapsedTimes(_ checklist: TaskChecklist) -> Self {
+        guard status == .incomplete else { return self }
+        let elapsed = Set(checklist.items.filter { $0.proof == .elapsed }.map(\.step))
+        guard !elapsed.isDisjoint(with: missing) else { return self }
+        let pending = missing.filter { !elapsed.contains($0) }
+        let done = Set(verified).union(elapsed)
+        let result: VideoEndpoint.Outcome = pending.isEmpty ?
+            (done.count == checklist.items.count ? .verified : .uncertain) : .incomplete
+        return Self(status: result, verified: done.sorted(), missing: pending)
+    }
 
     /// A native overlay is deliberately excluded from the target's controls
     /// and images. Only settle an exact match when all other work is verified.
@@ -210,10 +222,17 @@ struct TaskProgress: Equatable {
     @discardableResult
     mutating func revise(_ update: TaskUpdate) -> [Int] {
         let changes = update.changes ?? []
-        let affected = changes.isEmpty ? [index + 1] : changes.map(\.step).sorted()
+        var affected = changes.isEmpty ? [index + 1] : changes.map(\.step).sorted()
         for change in changes where change.step > 0 && change.step <= steps.count {
             steps[change.step - 1] = change.title
         }
+        // A pause measured after the old draft doesn't count as a pause
+        // after its replacement. Unrelated earlier intervals stay verified.
+        for item in checklist.items where item.proof == .elapsed &&
+            affected.contains(item.step - 1) && !affected.contains(item.step) {
+            affected.append(item.step)
+        }
+        affected.sort()
         for number in affected { checklist.reopen(number) }
         index = (checklist.next ?? 1) - 1
         recovering = false

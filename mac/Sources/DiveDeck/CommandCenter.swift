@@ -479,6 +479,7 @@ final class CommandCenter: NSObject, ObservableObject {
         var rejectedButton: (proposal: Proposal, status: AXError)?
         var drafts: [Int: DraftRevision] = [:]
         var revising: DraftRevision?
+        var delay: RequestedDelay?
         var displayedLabel: (step: Int, pid: pid_t, window: AXUIElement?)?
     }
 
@@ -570,6 +571,9 @@ final class CommandCenter: NSObject, ObservableObject {
                 return true
             case .revise:
                 var affected = current.revise(update)
+                if let delay = task.delay, affected.contains(where: { $0 <= delay.step }) {
+                    task.delay = nil
+                }
                 if let number = update.rewriteStep, number > 0 {
                     guard let draft = task.drafts[number], affected.contains(number) else { throw DraftRevision.changed }
                     task.revising = draft
@@ -706,6 +710,10 @@ final class CommandCenter: NSObject, ObservableObject {
                     try Task.checkCancellation()
                     guard task.feedback.completedSteps < TaskFeedback.maximumSteps else {
                         throw CommandProblem("Reached \(TaskFeedback.maximumSteps) steps. Ask to continue from the current state.")
+                    }
+                    if let delay = task.delay {
+                        try await waitForRequestedInterval(delay, task: &task)
+                        continue
                     }
                     if task.redirectWindow {
                         // The text-only user intent pass can request this once.
@@ -877,6 +885,18 @@ final class CommandCenter: NSObject, ObservableObject {
                     if inputPending { continue }
                     task.feedback.needsReasoning = false
                     guard task.app?.isTerminated != true else { throw CommandProblem("Target closed.") }
+                    if task.outline?.requiresAction == true, let current = progress,
+                       let delay = RequestedDelay.due(before: step, progress: current, request: task.request) {
+                        if let missing = delay.missingPrerequisite(in: current.checklist) {
+                            progress?.index = missing - 1
+                            try recover("Check step \(missing) before starting the timer for step \(delay.step). Complete only the missing work. Do not repeat a submitted action.", task: &task)
+                            continue
+                        }
+                        task.delay = delay
+                        progress?.begin(delay.step)
+                        event(.decision, "Timed pause", "Waiting \(delay.milliseconds) ms before the next step.")
+                        continue
+                    }
                     let pauseRequested = task.outline?.requiresAction == true && TaskPlan.asksToPause(task.request)
                     if pauseRequested, task.feedback.hasActed, !["done", "ask"].contains(step.action),
                        task.outline?.isWaitingStep(step.milestone) == true {
@@ -920,6 +940,7 @@ final class CommandCenter: NSObject, ObservableObject {
                                 dialog: map.dialog, transfer: task.transfer, checklist: progress?.checklist)
                             try Task.checkCancellation()
                             if inputPending { continue }
+                            if let checklist = progress?.checklist { review = review.withElapsedTimes(checklist) }
                             if let marker = task.displayedLabel, let checklist = progress?.checklist,
                                marker.pid == map.pid, Self.sameWindow(marker.window, map.window), map.dialog == nil {
                                 let checked = review.confirmingDisplayedLabel(marker.step, checklist: checklist)
@@ -974,6 +995,11 @@ final class CommandCenter: NSObject, ObservableObject {
                         complete(task, reply: reply, outcome: completion)
                         if !busy && task.feedback.lastAction?.action.hasPrefix("circle") != true { showResult?() }
                         return
+                    }
+                    if step.action == "wait", let number = step.milestone,
+                       progress?.checklist.items.contains(where: { $0.step == number && $0.proof == .elapsed }) == true {
+                        try recover("The timed pause already finished. Continue the remaining work without another delay.", task: &task)
+                        continue
                     }
                     if task.app == nil && !["openApp","openURL"].contains(step.action) {
                         try recover("No active window. Open the relevant app first.", task: &task)
@@ -1056,6 +1082,28 @@ final class CommandCenter: NSObject, ObservableObject {
                 if !busy { showResult?() }
             }
         }
+    }
+
+    /// Keep the microphone and keyboard responsive. Follow-ups don't restart
+    /// the clock. A correction to the prerequisite invalidates this interval.
+    private func waitForRequestedInterval(_ delay: RequestedDelay, task: inout Goal) async throws {
+        while ContinuousClock.now < delay.deadline {
+            try Task.checkCancellation()
+            if inputPending { return }
+            let remaining = delay.secondsLeft()
+            let message = "Waiting · \(remaining) s remaining"
+            if result != message { result = message }
+            try await Task.sleep(until: min(delay.deadline, ContinuousClock.now + .milliseconds(100)),
+                                 clock: .continuous)
+        }
+        try Task.checkCancellation()
+        if inputPending { return }
+        task.delay = nil
+        task.feedback.lastAction = MacStep(action: "wait", id: nil, value: "", milestone: delay.step)
+        let proof = "At least \(delay.milliseconds) ms elapsed for step \(delay.step). Continue with the next outcome."
+        task.feedback.record(proof, action: "wait", verified: true)
+        confirmStep(delay.step, with: .elapsed)
+        event(.action, "Timed pause complete", proof)
     }
 
     private static func sameWindow(_ left: AXUIElement?, _ right: AXUIElement?) -> Bool {

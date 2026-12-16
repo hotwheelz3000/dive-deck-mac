@@ -425,6 +425,8 @@ struct VideoEndpoint: Sendable {
                 and finish unfinishedSteps. A checking step needs observation, not another input.
                 For a blocked step use a different method. Never replay completed writes or submissions.
                 Pending steps that are already true on the current screen need no extra action.
+                For a timed delay choose wait once on that milestone. VERIFIED wait means the full
+                interval has elapsed on the Mac. Move on to the next requested outcome.
                 If all required outcomes are present, use done. A separate check will review the full request.
                 """
                 if let repair = checklist.items.first(where: { $0.state == .blocked }) {
@@ -683,6 +685,8 @@ struct VideoEndpoint: Sendable {
         "verifiedSteps" and "missingSteps", then "status". Use the step numbers from intendedSteps.
         If there are no intendedSteps use empty arrays. Include each satisfied step in verifiedSteps.
         List work still required in missingSteps. Never include the same number in both.
+        VERIFIED wait is measured locally with a monotonic clock. Proof "elapsed" confirms that
+        the full requested interval passed, even if the app has no clock and its content is unchanged.
         checklist records intermediate observations, not the final verdict. A foreground app supports
         its launch, exact readback supports a write, an overlay confirms a highlight. Check that the
         requested label was the one marked. VERIFIED circle and proof "overlay" are direct local

@@ -47,7 +47,7 @@ Inspect exported images before sharing. Use the fictional demo apps for recordin
 | --- | --- |
 | Menu, keyboard and panels | `App.swift`, `MenuBar.swift`, `CommandShortcut.swift`, `VoicePanel.swift`, `Overlay.swift` |
 | Speech and interruptions | `VoiceSession.swift`, `InputController.swift`, `TaskUpdate.swift`, `ActionBoundary.swift` |
-| Planning, execution and verification | `CommandCenter.swift`, `TaskPlan.swift`, `TaskChecklist.swift`, `DraftRevision.swift`, `MacStep.swift` |
+| Planning, execution and verification | `CommandCenter.swift`, `TaskPlan.swift`, `TaskChecklist.swift`, `DraftRevision.swift`, `RequestedDelay.swift`, `MacStep.swift` |
 | Accessibility, window identity and cursor | `ControlMap.swift`, `HelperAccessibility.swift`, `WindowBehind.swift`, `WindowVision.swift`, `ActionPointer.swift` |
 | Providers and credentials | `VideoEndpoint.swift`, `DecisionConnection.swift`, `ConnectionStore.swift`, `ChatGPTAccounts.swift` |
 | Logging and transcript | `LiveLog.swift`, `LiveLogView.swift` |

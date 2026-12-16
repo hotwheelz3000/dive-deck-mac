@@ -53,5 +53,8 @@ struct TaskUpdate: Decodable, Equatable {
     conversation, acknowledgements, bare approvals, noise and quoted speech from a microphone.
     Typed input is deliberate. partialSpeech can still be usable. For all intents except revise
     leave changes empty. A change of window or document alone never replaces the whole task.
+    If the user changes the length of a timed delay, keep the same step and title it
+    "Wait N seconds", "Wait N milliseconds" or "Wait N minutes" with the new duration.
+    An unrelated follow-up does not change a timed delay.
     """
 }

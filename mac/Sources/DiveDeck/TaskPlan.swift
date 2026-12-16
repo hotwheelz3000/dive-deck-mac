@@ -157,6 +157,8 @@ struct TaskPlan: Codable, Equatable {
     Set useWindowBehind true ONLY when asked to use the window immediately behind this one first.
     Requests to wait for the user or stop at a result constrain the final action. Do not plan
     additional steps for waiting or for work the user has forbidden. Set stopAtPrompt true.
+    A specifically timed delay is different. Give it its own result step titled "Wait N seconds"
+    or "Wait N minutes" with the user's duration. Keep it separate from every other outcome.
     Each step must have a distinct observable outcome. Put one entry per step in checks, in order.
     Use "launch" ONLY for opening an app, "read" for gathering facts to use in a later step,
     "write" ONLY for entering text into a document, "highlight" for drawing an overlay,
@@ -648,7 +650,7 @@ struct TaskFeedback {
         attempts.append(verified ? "VERIFIED " + action + " · " + description : description)
         if verified { resetFailures() }
         pendingProgress = !["view", "wait", "inspectMenu"].contains(action)
-        if pendingProgress { hasActed = true }
+        if pendingProgress || (action == "wait" && verified) { hasActed = true }
     }
 
     mutating func recover(_ reason: String) throws {

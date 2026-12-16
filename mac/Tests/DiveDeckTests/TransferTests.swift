@@ -28,7 +28,30 @@ private final class MapOnlyStub: URLProtocol {
             let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
             let input = try XCTUnwrap(messages.last?["content"] as? String)
             let answer: String
-            if request.url?.host == "amend.invalid" {
+            if request.url?.host == "timer.invalid" {
+                let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any])
+                if let update = (data["newSpeech"] ?? data["typedUpdate"]) as? String {
+                    if update == "Then tell me what happened" {
+                        answer = #"{"intent":"queue"}"#
+                    } else {
+                        answer = #"{"intent":"revise","changes":[{"step":1,"title":"Wait 200 milliseconds"}]}"#
+                    }
+                } else if let goal = data["currentRequest"] as? String {
+                    answer = goal == "Then tell me what happened" ?
+                        #"{"steps":["Explain"],"intent":"answer","needsWindow":false,"continuePrevious":true}"# :
+                        #"{"steps":["Wait 600 milliseconds","Circle Harbor forecast"],"checks":["result","highlight"],"intent":"act","needsWindow":true,"needsOverlay":true,"continuePrevious":false}"#
+                } else if data["intendedSteps"] != nil {
+                    XCTAssertTrue(input.contains("VERIFIED wait"))
+                    answer = #"{"status":"incomplete","verifiedSteps":[2],"missingSteps":[1]}"#
+                } else if data["goal"] as? String == "Then tell me what happened" {
+                    answer = #"{"action":"done","id":null,"value":"The follow-up ran.","milestone":1}"#
+                } else if input.contains("VERIFIED circle") {
+                    answer = #"{"action":"done","id":null,"value":"Highlighted.","milestone":2}"#
+                } else {
+                    // The planner jumped ahead. The local clock must enforce the interval first.
+                    answer = #"{"action":"circle","id":1,"value":"","milestone":2}"#
+                }
+            } else if request.url?.host == "amend.invalid" {
                 let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String:Any])
                 if let words = (data["typedUpdate"] ?? data["newSpeech"]) as? String {
                     if words == "Then read it back" {
@@ -418,6 +441,48 @@ final class TransferTests: XCTestCase {
         return center
     }
 
+    func testTimedPauseAcceptsVoiceFollowUpsRevisionsAndImmediateStop() async throws {
+        _ = NSApplication.shared
+        for update in ["Then tell me what happened", "Actually wait 200 milliseconds", "stop"] {
+            let fixture = TransferFixture()
+            let session = LiveSession()
+            session.baseURL = "https://timer.invalid/v1"
+            session.model = "test-planner"
+            let center = fixture.makeCenter {
+                let configuration = URLSessionConfiguration.ephemeral
+                configuration.protocolClasses = [MapOnlyStub.self]
+                return URLSession(configuration: configuration)
+            }
+            center.modelSession = session
+            defer { center.cancel() }
+            let start = ContinuousClock.now
+            center.submit("Wait for 600 milliseconds, then circle Harbor forecast")
+            while !center.result.hasPrefix("Waiting ·"), center.busy, ContinuousClock.now - start < .seconds(2) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertTrue(center.result.hasPrefix("Waiting ·"), trace(center))
+            XCTAssertFalse(fixture.marked)
+            center.submit(update, source: .voice)
+            await center.waitForCommand()
+            let events = center.log.entries
+            if update == "stop" {
+                XCTAssertFalse(center.busy)
+                XCTAssertFalse(fixture.marked)
+                XCTAssertFalse(events.contains { $0.title == "Timed pause complete" })
+            } else {
+                let revised = update.hasPrefix("Actually")
+                XCTAssertTrue(fixture.marked, trace(center))
+                XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .milliseconds(revised ? 200 : 600))
+                XCTAssertEqual(events.filter { $0.title == "Timed pause" }.count, revised ? 2 : 1)
+                let times = events.filter { $0.title == "Timed pause complete" }
+                XCTAssertEqual(times.count, 1)
+                XCTAssertTrue(times.first?.detail.contains(revised ? "200 ms" : "600 ms") == true)
+                XCTAssertEqual(events.filter { $0.title == "Checklist complete" }.count, 1, trace(center))
+                if !revised { XCTAssertTrue(center.result.contains("follow-up ran"), trace(center)) }
+            }
+        }
+    }
+
     func testCorrectionAfterWriteNeedsUnchangedDraftAndKeepsHighlight() async throws {
         for userEdited in [false, true] {
             let fixture = TransferFixture()
@@ -651,6 +716,39 @@ final class TransferTests: XCTestCase {
         XCTAssertFalse(fixture.body.contains("\n"))
         XCTAssertTrue(fixture.marked, trace(center))
         XCTAssertTrue(center.log.entries.contains { $0.title == "Checklist complete" }, trace(center))
+    }
+
+    func testLiveTimedDraftCorrectionContinuesThroughTheFinalMarker() async throws {
+        let session = try liveSession()
+        let fixture = TransferFixture()
+        fixture.draftWindow = true
+        fixture.reportFixture = true
+        let center = fixture.makeCenter()
+        center.modelSession = session
+        defer { center.cancel() }
+        center.submit("Read the Harbor forecast temperature and wind speed from this window. Write both as a bulleted list in the blank TextEdit document. After writing, wait one second, then circle the Harbor forecast label in that editor.")
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !center.result.hasPrefix("Waiting ·"), center.busy, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard center.result.hasPrefix("Waiting ·") else { return XCTFail(trace(center)) }
+        XCTAssertEqual(fixture.written.count, 1, trace(center))
+        XCTAssertFalse(fixture.marked)
+        center.submit("Change that list in the same document to one sentence instead. Keep both facts, the pause and the circle.", source: .typed)
+        await center.waitForCommand()
+        let events = center.log.entries.map(\.title)
+        XCTAssertEqual(fixture.written.count, 2, trace(center))
+        XCTAssertEqual(fixture.destinations, ["TextEdit"], trace(center))
+        XCTAssertFalse(fixture.body.contains("\n"))
+        XCTAssertTrue(fixture.body.contains("17") && fixture.body.contains("23"))
+        XCTAssertTrue(fixture.marked, trace(center))
+        XCTAssertEqual(events.filter { $0 == "Timed pause complete" }.count, 1, trace(center))
+        XCTAssertTrue(events.contains("Checklist complete"), trace(center))
+        let revision = try XCTUnwrap(events.firstIndex(of: "Revised the draft"))
+        let elapsed = try XCTUnwrap(events.firstIndex(of: "Timed pause complete"))
+        let completion = try XCTUnwrap(events.firstIndex(of: "Checklist complete"))
+        XCTAssertLessThan(revision, elapsed)
+        XCTAssertLessThan(elapsed, completion)
     }
 
     func testLiveCorrectionRedirectsAnOriginalTransferAndKeepsHighlight() async throws {

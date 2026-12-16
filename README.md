@@ -39,6 +39,7 @@ cd dive-deck-mac
 
 - **Watch** reports local information. **Guide** can point out a control. **Act** runs the model-driven workflow or local commands when the model is off.
 - **Task checklist** shows what has been verified and what still needs work. Click the step in the floating panel or the checklist in Live tuning. A button press by itself proves only that input was sent.
+- **Timed pauses** let you ask for a delay between steps. Try “Write the note, wait six seconds, then circle the temperature.” The Mac measures the wait and stays ready for corrections.
 - **Keep talking** or press **Control–Space** while Dive Deck works. Change one step, such as “Use the other window instead”, or add a follow-up, such as “Then write a summary”. Dive Deck keeps the rest of the checklist. If you change the wording just after it types, it can revise its own unchanged draft during that task. It cannot recall a submission or undo a click.
 - **Action pointer** moves to a control before an interaction and pulses on dispatch. The gear menu can turn it off. When the target changes during pointer travel, Dive Deck checks the new state before acting.
 - **Live log → Transcript** shows numbered phrases with start and end times. Click a trace number to see what Dive Deck did with those words. Click any event for its details.
