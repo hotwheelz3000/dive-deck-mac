@@ -1,6 +1,8 @@
 # Dive Deck for Mac
 
-Ask your Mac to do a task by voice or text. Dive Deck reads the controls in the current app, picks one action, and checks what changed. You can follow the work in the menu bar, a floating panel, or the live log.
+Dive Deck is an independent, open-source Mac assistant inspired by [OpenAI’s Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac). Give it a task by voice or text, watch it work across apps and correct a step as it goes. You choose the model, including one running on your Mac.
+
+**[Download Dive Deck 0.2.0 for Mac (.dmg)](https://github.com/techman44/dive-deck-mac/releases/download/v0.2.0/DiveDeck-0.2.0-universal.dmg)** · macOS 14+ · Apple silicon and Intel · [Release notes and checksum](https://github.com/techman44/dive-deck-mac/releases/tag/v0.2.0)
 
 [![macOS checks](https://github.com/techman44/dive-deck-mac/actions/workflows/mac.yml/badge.svg)](https://github.com/techman44/dive-deck-mac/actions/workflows/mac.yml)
 [![License MIT](https://img.shields.io/badge/license-MIT-64e6ba.svg)](LICENSE)
@@ -13,9 +15,20 @@ Ask your Mac to do a task by voice or text. Dive Deck reads the controls in the 
 
 The recording uses two sample Mac apps included in this repo. The weather values are fictional. The video is cropped to the demo windows and Dive Deck overlays. There is no audio.
 
-## Run it
+## Install and set up
 
-Use macOS 14 or later with a current Swift toolchain from Xcode or Command Line Tools. Development and testing take place on Apple silicon. This is a source release.
+Open the [disk image](https://github.com/techman44/dive-deck-mac/releases/download/v0.2.0/DiveDeck-0.2.0-universal.dmg), drag **Dive Deck** into **Applications**, eject the disk image and open the app from Applications. The download is signed and notarized. You’ll need access to a model for AI tasks.
+
+1. Click the mint double chevrons in the menu bar and open **Live tuning**. Choose a **Task model** and configure [your provider](mac/README.md#choose-a-task-model).
+2. Enable **Accessibility** for Dive Deck to read and operate Mac controls. Allow **Screen Recording** for visual tasks. Microphone and Speech Recognition are needed for voice input.
+3. Choose **Act** beside **Mac tasks** in Live tuning and leave **Use model** on. Check that the button reads **Run task**. Press **Control–Space** to type, or speak while the microphone is on. No wake phrase is required.
+
+**Stay nearby while Act is enabled.** Actions run automatically. Speech from another person or a speaker can start a task. Screen preview and the microphone start with permission by default. The menu’s gear changes those defaults. Repeated video sharing and spoken replies start off. An individual task can still send a window image and visible text to your chosen model. [Review the data flows](SECURITY.md) before using real accounts or documents.
+
+<details>
+<summary>Build from source or try the sample apps</summary>
+
+Use a current Swift toolchain from Xcode or Command Line Tools. Development and testing take place on Apple silicon.
 
 ```sh
 git clone https://github.com/techman44/dive-deck-mac.git
@@ -23,12 +36,9 @@ cd dive-deck-mac
 "./mac/Launch Dive Deck.command"
 ```
 
-1. Open **Live tuning** from the mint double chevrons in the menu bar. Choose a **Task model** and configure [your provider](mac/README.md#choose-a-task-model).
-2. Enable **Accessibility** for Dive Deck to read and operate Mac controls. Allow **Screen Recording** for visual tasks. Microphone and Speech Recognition are needed for voice input.
-3. Choose **Act** beside **Mac tasks** in Live tuning and leave **Use model** on. Check that the button reads **Run task**. Press **Control–Space** to type, or speak while the microphone is on. No wake phrase is required.
-4. To try the example above, run `./mac/demo.sh` from this repo. It opens a forecast and an empty, temporary notebook. Submit the quoted request in Dive Deck. The forecast is drawn as an image, so use a vision-capable model.
+Already installed the DMG? Skip the launch command. Run `./mac/demo.sh` from this repo to open a forecast and an empty, temporary notebook. Submit the quoted request above in Dive Deck. The forecast is drawn as an image, so use a vision-capable model.
 
-**Stay nearby while Act is enabled.** Actions run automatically. Speech from another person or a speaker can start a task. Screen preview and the microphone start with permission by default. The menu’s gear changes those defaults. Repeated video sharing and spoken replies start off. An individual task can still send a window image and visible text to your chosen model. [Review the data flows](SECURITY.md) before using real accounts or documents.
+</details>
 
 ## Follow a task
 
@@ -66,3 +76,5 @@ Dive Deck is experimental. It uses macOS Accessibility, window snapshots, OCR an
 ## License
 
 [MIT](LICENSE). Use, modify and share Dive Deck, including in commercial projects. Keep the copyright and license notice with copies or substantial portions. Model providers have their own terms.
+
+Dive Deck is developed independently and has no affiliation with OpenAI.
