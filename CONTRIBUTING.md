@@ -21,6 +21,7 @@ The demo builds and opens **Forecast Reader** and **Practice Notebook**. Both us
 ```sh
 (cd mac && swift test)
 (cd mac && swift test --filter TaskUpdateTests)
+(cd mac && swift test --filter 'TaskMemoryTests|TransferTests/testMemory')
 node --test tools/live-tuning.test.cjs
 ./mac/validate.sh
 ./mac/test-scenarios.sh
@@ -32,7 +33,7 @@ node --test tools/live-tuning.test.cjs
 ### Optional tests
 
 - To test planning against a compatible server, supply `DIVE_DECK_PLANNER_TEST_URL` and `DIVE_DECK_PLANNER_TEST_MODEL` in the test process environment. Provide `DIVE_DECK_PLANNER_TEST_KEY` via a secure local secret store if required. Run `swift test --filter TransferTests` from `mac/`. The desktop fixtures are synthetic. These checks make real model calls.
-- `DIVE_DECK_TEST_KEYCHAIN=1` enables the disposable Keychain round-trip test. Keep it off on shared runners.
+- `DIVE_DECK_TEST_KEYCHAIN=1` enables the disposable API key and encrypted history round trips. Keep it off on shared runners. Standard memory tests use temporary databases and synthetic records.
 - To regenerate UI previews with sample data, run the following in `mac/`.
 
 ```sh
@@ -51,6 +52,7 @@ Inspect exported images before sharing. Use the fictional demo apps for recordin
 | Accessibility, window identity and cursor | `ControlMap.swift`, `HelperAccessibility.swift`, `WindowBehind.swift`, `WindowVision.swift`, `ActionPointer.swift` |
 | Providers and credentials | `VideoEndpoint.swift`, `DecisionConnection.swift`, `ConnectionStore.swift`, `ChatGPTAccounts.swift` |
 | Logging and transcript | `LiveLog.swift`, `LiveLogView.swift` |
+| Task history and search | `TaskMemory.swift`, `TaskMemoryRecord.swift`, `TaskMemorySearch.swift`, `EncryptedTaskDatabase.swift`, `TaskMemoryView.swift` |
 
 ## Before opening a pull request
 

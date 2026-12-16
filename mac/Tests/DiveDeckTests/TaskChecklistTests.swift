@@ -98,6 +98,11 @@ final class TaskChecklistTests: XCTestCase {
         retry.resumeUnfinished = false
         XCTAssertFalse(retry.canResumeChecklist(from: turn))
         retry.resumeUnfinished = true
+        turn.outcome = .clarification
+        XCTAssertTrue(retry.canResumeChecklist(from: turn))
+        retry.resumeUnfinished = nil
+        XCTAssertFalse(retry.canResumeChecklist(from: turn))
+        retry.resumeUnfinished = true
         turn.outcome = .verified
         XCTAssertFalse(retry.canResumeChecklist(from: turn))
     }

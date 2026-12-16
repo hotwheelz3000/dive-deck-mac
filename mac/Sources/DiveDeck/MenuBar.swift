@@ -90,7 +90,8 @@ struct MenuBar: View {
                     if commands.modelTasksEnabled && session.provider.supportsSpeech {
                         Toggle("Speak replies", isOn: $inputs.speakReplies)
                     }
-                    Button("Forget conversation") { commands.forgetConversation() }
+                    if let open = commands.showMemory { Button("Task memory…", action: open) }
+                    Button("Forget conversation") { commands.forgetConversation(eraseRecent: true) }
                         .disabled(commands.busy || !commands.hasContext)
                 } label: {
                     Image(systemName: "gearshape")

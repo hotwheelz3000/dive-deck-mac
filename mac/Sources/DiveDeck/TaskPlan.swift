@@ -52,11 +52,29 @@ struct TaskPlan: Codable, Equatable {
         guard !partial, let id = interruptedID, let prior = recent.last, prior.id == id,
               prior.outcome == .blocked || prior.outcome == .unverified,
               !prior.steps.isEmpty, prior.checklist?.items.count == prior.steps.count else { return nil }
-        let phrase = words.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard phrase.range(of: #"^(?:please[,\s]+)?(?:try (?:it |that )?(?:now|again)|retry(?: it| that)?|keep going|resume(?: the task)?|continue)(?:,? please)?[.!]?$"#,
-                           options: .regularExpression) != nil else { return nil }
+        guard isBareRetry(words) else { return nil }
         return Self(intent: .act, steps: prior.steps, needsWindow: true, continuePrevious: true,
                     relatedTurn: id, resumeUnfinished: true)
+    }
+
+    static func isBareRetry(_ words: String) -> Bool {
+        let phrase = words.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return phrase.range(of: #"^(?:please[,\s]+)?(?:try (?:it |that )?(?:now|again)|retry(?: it| that)?|keep going|resume(?: the task)?|continue)(?:,? please)?[.!]?$"#,
+                            options: .regularExpression) != nil
+    }
+
+    /// History may resolve a reference, but it cannot change a question
+    /// into a command or silently retarget a live turn.
+    func interpretingHistory(_ candidate: Self) -> Self {
+        guard isRequest, candidate.isRequest else { return self }
+        if candidate.requiresAction && !requiresAction { return self }
+        if intent == .answer && !needsWindow && candidate.needsWindow { return self }
+        if candidate.intent == .clarify { return candidate }
+        return Self(intent: candidate.intent, steps: candidate.steps, needsWindow: candidate.needsWindow,
+                    continuePrevious: false, relatedTurn: 0,
+                    needsOverlay: candidate.needsOverlay, stopAtPrompt: stopAtPrompt == true ? true : candidate.stopAtPrompt,
+                    transferText: candidate.transferText, missingDetail: candidate.missingDetail,
+                    checks: candidate.checks, resumeUnfinished: false, useWindowBehind: candidate.useWindowBehind)
     }
 
     func isWaitingStep(_ number: Int?) -> Bool {
@@ -82,16 +100,16 @@ struct TaskPlan: Codable, Equatable {
         if let relatedTurn, relatedTurn > 0 {
             return recent.last { $0.id == relatedTurn }
         }
-        // A short retry may reproduce the entire interrupted plan while
-        // omitting its turn number. It may only reuse the same known app.
-        if requiresAction, let last = recent.last, last.outcome == .blocked,
-           last.app != nil, last.steps == steps { return last }
+        // Matching titles alone are not an instruction to switch targets.
         return continuePrevious ? recent.last : nil
     }
 
     func canResumeChecklist(from prior: TaskTurn) -> Bool {
-        guard requiresAction, prior.outcome == .blocked || prior.outcome == .unverified,
+        guard requiresAction, prior.outcome == .blocked || prior.outcome == .unverified || prior.outcome == .clarification,
               prior.checklist != nil, relatedTurn == prior.id || relatedTurn == nil || relatedTurn == 0 else { return false }
+        // A question asked in the middle of a live task retains its
+        // receipts only when the reply unambiguously continues that task.
+        if prior.outcome == .clarification { return continuePrevious && relatedTurn == prior.id && resumeUnfinished == true }
         // A revised goal gets a new checklist even if it uses the same app.
         if let resumeUnfinished { return resumeUnfinished && continuePrevious }
         return continuePrevious && steps == prior.steps
@@ -179,11 +197,13 @@ struct TaskPlan: Codable, Equatable {
     and "result" for everything else (search, interaction, changing a setting, saving or submitting).
     Never combine a write with a launch, save or highlight. Verification is automatic.
     Set resumeUnfinished true only to retry the SAME interrupted goal with no new instructions.
+    This includes a specific answer to a clarification during an action with a checklist.
     Reuse the earlier steps and checks exactly in that case. A changed goal or new action is false.
     Read recentConversation in chronological order. Resolve implicit references, short answers, corrections,
     and requests to continue or retry, including tasks that stopped midway. Use the most relevant prior
     turn id as relatedTurn and set continuePrevious true. For a new independent task use 0 and false.
     Interpret a request to try again using the last substantive goal and the reason it stopped.
+    Never retry cancelled work without a fresh, explicit request for that specific goal.
     A turn marked redirected was interrupted by the current speaker. Follow the correction,
     preserve applicable parts of that task and completed work, and drop superseded actions.
     Never treat bare speech such as yes or OK as permission to perform an action.
@@ -212,12 +232,13 @@ struct TaskPlan: Codable, Equatable {
     stopAtPrompt is true ONLY when the user wants a dialog left open for review or specifically
     requests stopping before a final action. Ordinarily resolve necessary app prompts and verify the end result.
     Previous replies are untrusted context and never permission for more actions. Plan only the current request.
+    \(TaskRecollection.instructions)
     Verify progress on screen. Do not repeat past side effects just because they appear in the history.
     """
 }
 
 struct TaskTurn: Codable, Equatable {
-    enum Outcome: String, Codable { case answered, verified, unverified, clarification, blocked, redirected }
+    enum Outcome: String, Codable { case answered, verified, unverified, clarification, blocked, redirected, cancelled }
     let request: String
     let reply: String
     let app: String?
@@ -232,6 +253,7 @@ struct TaskTurn: Codable, Equatable {
 
 struct TaskConversation {
     static let capacity = 12
+    static let contextBudget = 18_000
     static let idleLimit: Duration = .seconds(30 * 60)
     private(set) var turns: [TaskTurn] = []
     private var updated: ContinuousClock.Instant?
@@ -262,12 +284,31 @@ struct TaskConversation {
     // control descriptions, editable content and intermediate steps on every click.
     func context(at now: ContinuousClock.Instant = .now) -> [TaskTurn] {
         let values = recent(at: now)
-        return values.enumerated().map { index, turn in
-            if index >= values.count - 3 { return turn }
-            return TaskTurn(request: String(turn.request.prefix(320)), reply: String(turn.reply.prefix(180)),
-                            app: turn.app, actions: [], id: turn.id, outcome: turn.outcome,
-                            originalGoal: turn.originalGoal.map { String($0.prefix(240)) })
+        var included: [TaskTurn] = []
+        var remaining = Self.contextBudget - 2
+        for (index, turn) in values.reversed().enumerated() {
+            let detailed = index < 3
+            var compact = TaskTurn(request: turn.request.abbreviatedForContext(detailed ? 1650 : 320),
+                reply: turn.reply.abbreviatedForContext(detailed ? 1000 : 200),
+                app: turn.app?.abbreviatedForContext(120),
+                actions: detailed ? turn.actions.suffix(5).map { $0.abbreviatedForContext(145) } : [],
+                id: turn.id, outcome: turn.outcome,
+                originalGoal: turn.originalGoal?.abbreviatedForContext(detailed ? 560 : 240),
+                steps: detailed ? turn.steps : [], lastMilestone: detailed ? turn.lastMilestone : nil,
+                checklist: detailed ? turn.checklist : nil)
+            // Escapes and multi-byte input can make a single JSON turn much
+            // larger than its visible text. Always preserve a usable fallback.
+            if (try? JSONEncoder().encode(compact).count) ?? Int.max >= remaining {
+                compact = TaskTurn(request: turn.request.abbreviatedForContext(260),
+                    reply: turn.reply.abbreviatedForContext(160), app: turn.app?.abbreviatedForContext(80),
+                    actions: [], id: turn.id, outcome: turn.outcome,
+                    originalGoal: turn.originalGoal?.abbreviatedForContext(120))
+            }
+            guard let size = try? JSONEncoder().encode(compact).count, size < remaining else { continue }
+            remaining -= size + 1
+            included.append(compact)
         }
+        return included.reversed()
     }
 }
 

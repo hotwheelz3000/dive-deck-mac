@@ -34,6 +34,12 @@ In the live log, **Transcript** gives each phrase a sequence number and time ran
 
 [![Timecoded speech, a correction, a follow-up and an unfinished phrase](media/transcript.png)](media/transcript.png)
 
+## Find the original request
+
+Press **⌘Y** in Dive Deck to see the words, speech times and checklist for an earlier task. In this example, the user corrected step three and Dive Deck still completed step four. The 30-day setting is optional.
+
+[![Task history with a spoken correction and four completed steps](media/memory.png)](media/memory.png)
+
 ## Inspect the decisions
 
 [![Live log with sample events](media/log.png)](media/log.png)

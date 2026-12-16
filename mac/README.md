@@ -75,6 +75,19 @@ In **Act** with **Use model** on, leave the microphone on. Speak normally and pa
 
 ![A numbered transcript with two spoken follow-ups and a partial phrase](../docs/media/transcript.png)
 
+## Find an earlier task
+
+Open **Memory** in Live tuning, select **Task memory** under the menu bar gear, or press **⌘Y** when Dive Deck is active. The left column lists tasks for the current connection. Pick one to see the request, voice times, accepted corrections, checklist, earlier attempts and last response.
+
+[![A voice correction to step three and a completed checklist](../docs/media/memory.png)](../docs/media/memory.png)
+
+1. Choose **Keep tasks**. The default is **Until I quit**. Select **7 days**, **30 days** or **Until I delete it** to save new tasks in an encrypted database on this Mac. Earlier session-only conversations remain in RAM. The retention setting applies across connections.
+2. Search **Related** for a topic, app, `blocked tasks`, `yesterday`, `last week` or a date such as `2026-07-02`. Dates refer to the last update in local time. Related search uses words and, when available, local English semantic models. **Exact phrase** matches a continuous phrase with case and accents ignored.
+3. Try “What did we decide about the forecast yesterday?” **Recall related tasks** lets a relevant, limited excerpt go to your task model. To choose the source yourself, turn off that switch, select a task, click **Use for next request**, then say or type your question. The selected task is shown beside the request field. **Remove** cancels the selection.
+4. For an interrupted task still in the current session, fix the issue and say “Keep going”. After a restart, select the earlier task and state what to finish, such as “Check the note again and finish the missing steps. Leave the existing text alone.” A saved checklist is historical context. Dive Deck must inspect the current app again. It will not reopen or replay a task on launch.
+
+**Forget task** removes the selected record and clears working context. **Forget conversation** removes the active conversation, including turns older than the model’s recent window. **Erase all** covers every connection on this Mac. To remove local log entries, also use **Live log → Clear**. See [how task history is stored](../SECURITY.md#task-memory).
+
 ## Troubleshooting
 
 | Symptom | What to check |
@@ -86,6 +99,8 @@ In **Act** with **Use model** on, leave the microphone on. Speak normally and pa
 | The task stopped | Open **Live log**, click the event, and select its trace. Restore the original window or handle a protected prompt, then say or type “keep going”. Check for a completed action before asking for another attempt. |
 | A window image is unavailable | Bring the target forward and separate overlapping windows. Named controls may still work. The app does not broaden a failed window capture to a desktop screenshot. |
 | The model list is empty | Check the API base, authorization, served model ID and HTTPS certificate. A compatible server may support chat without model discovery. |
+| History appears empty | Check the connection, API key or signed-in account, then clear the search field. **Until I quit** leaves no new records on disk. A different key on the same server uses separate history. |
+| Task memory is locked | Unlock the login Keychain and reopen the same signed app. A missing encryption key cannot recover old entries. If you want to discard them, **Erase all** works without reading their contents. |
 | Provider settings are locked | Finish the active task and stop repeated screen descriptions before changing providers. |
 
 For build scripts, tests and source layout see [Contributing](../CONTRIBUTING.md).
