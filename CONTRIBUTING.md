@@ -42,6 +42,12 @@ DIVE_DECK_PREVIEW_DIR="$PWD/.build/Previews" swift test --filter PreviewExportTe
 
 Inspect exported images before sharing. Use the fictional demo apps for recordings, exclude other windows and remove audio. Keep original full-desktop recordings, logs, endpoint names, generated build products, local configuration, signing identities and credentials out of Git.
 
+## Build a disk image
+
+Use Xcode and [uv](https://docs.astral.sh/uv/) on a Mac. Run `./mac/package-dmg.sh` for a local test. It builds Apple silicon and Intel executables, combines them into one app and uses a pinned version of dmgbuild to lay out the disk image. The script mounts the DMG read-only, checks the app signature, executable, license and Applications shortcut, then ejects it. It never launches Dive Deck.
+
+For distribution, start with a clean release checkout. Set `DIVE_DECK_SIGN_IDENTITY` to your Developer ID Application certificate name and `DIVE_DECK_NOTARY_PROFILE` to a Keychain profile configured with `xcrun notarytool store-credentials`. Run `./mac/package-dmg.sh --notarize`. This signs the app and disk image, submits the disk image to Apple, staples the ticket and checks both with Gatekeeper. Publish the versioned DMG and `SHA256SUMS.txt` from `mac/.build/` as release assets. Keep the local ZIP, PKG, test kit and build logs out of the release.
+
 ## Find the code
 
 | Area | Files in `mac/Sources/DiveDeck/` |

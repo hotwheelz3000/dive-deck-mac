@@ -11,9 +11,14 @@ enum ReplayChallenge {
         if Bundle.main.bundleURL.pathExtension == "app", let resources = Bundle.main.resourceURL {
             return resources.appendingPathComponent("Replay")
         }
-        return URL(fileURLWithPath: #filePath)
+        #if DEBUG
+        let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/Replay")
+        #else
+        // Keep the build machine's checkout path out of the distributed executable.
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        #endif
+        return root.appendingPathComponent("Fixtures/Replay")
     }
 
     static func run(endpoint: VideoEndpoint, session: URLSession, directory: URL = directory,

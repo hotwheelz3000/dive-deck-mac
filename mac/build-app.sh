@@ -17,14 +17,39 @@ if ! xcrun --find swift >/dev/null 2>&1; then
   exit 1
 fi
 
-swift build -c release --product DiveDeck
-bin_dir="$(swift build -c release --show-bin-path)"
+if [[ "${DIVE_DECK_UNIVERSAL:-0}" == 1 ]]; then
+  binaries=()
+  for arch in arm64 x86_64; do
+    args=(--triple "$arch-apple-macosx14.0" --scratch-path "$PWD/.build/universal/$arch" -c release)
+    swift build "${args[@]}" --product DiveDeck
+    binaries+=("$(swift build "${args[@]}" --show-bin-path)/DiveDeck")
+  done
+else
+  swift build -c release --product DiveDeck
+  bin_dir="$(swift build -c release --show-bin-path)"
+fi
 stage="$(mktemp -d .build/package.XXXXXX)"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/DiveDeck.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 644 Assets/DiveDeck.icns "$app/Contents/Resources/DiveDeck.icns"
-install -m 755 "$bin_dir/DiveDeck" "$app/Contents/MacOS/DiveDeck"
+binary="$app/Contents/MacOS/DiveDeck"
+if [[ "${DIVE_DECK_UNIVERSAL:-0}" == 1 ]]; then
+  xcrun lipo -create "${binaries[@]}" -output "$binary"
+  # Remove the linker's debug map, which contains absolute object file paths.
+  xcrun strip -S "$binary"
+  chmod 755 "$binary"
+  xcrun lipo "$binary" -verify_arch arm64 x86_64
+  if LC_ALL=C grep -aFq "$PWD/" "$binary"; then
+    echo "The universal executable contains a local build path." >&2
+    exit 1
+  fi
+else
+  install -m 755 "$bin_dir/DiveDeck" "$binary"
+fi
+if [[ -f ../LICENSE ]]; then
+  install -m 644 ../LICENSE "$app/Contents/Resources/LICENSE"
+fi
 mkdir -p "$app/Contents/Resources/Replay"
 install -m 644 Fixtures/Replay/warnings-{a,b}.mp4 "$app/Contents/Resources/Replay/"
 install -m 644 Info.plist "$app/Contents/Info.plist"

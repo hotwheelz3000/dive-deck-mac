@@ -2,11 +2,19 @@
 
 [Overview](../README.md) · [Screenshots](../docs/GALLERY.md) · [Security and data handling](../SECURITY.md)
 
-## Build and launch
+## Install Dive Deck
 
-On a Mac running macOS 14 or later, install a current Xcode or Command Line Tools with Swift. If `xcrun --find swift` fails, run `xcode-select --install` and finish the installer. From the repository root run `"./mac/Launch Dive Deck.command"`. You can also open that command in Finder. It builds the Swift package in release mode, signs a local app and opens `mac/.build/DiveDeck.app`. Keep using that same copy.
+On macOS 14 or later, [download the universal DMG](https://github.com/techman44/dive-deck-mac/releases/download/v0.2.0/DiveDeck-0.2.0-universal.dmg) for Apple silicon and Intel. Open it and drag **Dive Deck** to **Applications**. Eject the disk image and open Dive Deck from Applications. You can use this copy without Xcode.
+
+To check the download, save `SHA256SUMS.txt` from the [same release](https://github.com/techman44/dive-deck-mac/releases/tag/v0.2.0) in the folder with the DMG. In Terminal, change to that folder and run `shasum -a 256 -c SHA256SUMS.txt`. The DMG should report `OK`.
+
+If you used a development build, quit that copy first. macOS may ask you to grant permissions again when the app’s signing identity changes.
 
 Click the mint double chevrons in the menu bar. **Live tuning** also opens at launch and with **⌘,** in Dive Deck. Closing the window keeps the menu and session running. **⌘L** opens Live log. Use **Quit** to exit.
+
+### Optional source build
+
+On a Mac running macOS 14 or later, install a current Xcode or Command Line Tools with Swift. If `xcrun --find swift` fails, run `xcode-select --install` and finish the installer. From the repository root run `"./mac/Launch Dive Deck.command"`. You can also open that command in Finder. It builds the Swift package in release mode, signs a local app and opens `mac/.build/DiveDeck.app`. Keep using that same copy.
 
 ## Choose a task model
 
