@@ -91,6 +91,7 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.session.taskActivity = busy ? result : ""
             }.store(in: &subscriptions)
         inputs.beforeCommand = { [weak self] in self?.guide.hide() }
+        commands.$mode.dropFirst().sink { [weak self] _ in self?.guide.hide() }.store(in: &subscriptions)
         commands.highlight = { [weak self] rect, label in
             self?.guide.show(rect: rect, label: label)
         }
@@ -722,7 +723,13 @@ private struct TaskBar: View {
     let inspect: () -> Void
 
     @FocusState private var typing: Bool
-    private var planning: Bool { commands.mode == .act && commands.useModel }
+    private var planning: Bool { commands.modelTasksEnabled }
+
+    private var fieldTitle: String {
+        if commands.planning { return "Correct the current task or add a follow-up" }
+        let prompt = planning ? "Describe a task" : "Type a local command"
+        return session.shortcutAvailable ? prompt + "  ·  Control–Space from any app" : prompt
+    }
 
     private func sendTask() {
         let request = commands.draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -737,7 +744,11 @@ private struct TaskBar: View {
             HStack(spacing: 14) {
                 Text("Mac tasks").font(.headline)
                     .help("Press Control–Space from any app to type a task")
-                Text(commands.mode.rawValue).foregroundStyle(.secondary)
+                Picker("Task mode", selection: $commands.mode) {
+                    ForEach(CommandCenter.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.menu).fixedSize().disabled(commands.busy)
+                .help("Watch reads local information. Guide points out controls. Act can run tasks with the selected model.")
                 Button(action: inspect) { Label("Mac controls", systemImage: "scope") }
                     .help("Inspect the last active app locally. No screen or labels are sent.")
                 if commands.hasContext {
@@ -746,14 +757,17 @@ private struct TaskBar: View {
                         .help("Clear recent turns. The separate Live log stays available.")
                 }
                 Spacer()
-                if session.provider.supportsSpeech {
+                if planning && session.provider.supportsSpeech {
                     Toggle("Speak replies", isOn: $inputs.speakReplies)
                         .help("Send reply text to the configured speech endpoint. The microphone pauses during playback.")
                 }
-                Toggle("Use model", isOn: $commands.useModel)
-                    .help("Act runs tasks automatically. The model can receive controls and snapshots of the target window.")
+                if commands.mode == .act {
+                    Toggle("Use model", isOn: $commands.useModel)
+                        .disabled(commands.busy)
+                        .help("Act runs tasks automatically. The model can receive controls and snapshots of the target window.")
+                }
                 Toggle("Microphone", isOn: Binding(get: { inputs.microphone }, set: { inputs.setMicrophone($0) }))
-                    .help("With the microphone on, speech in any app can reach the model and start tasks. Say “stop” to interrupt.")
+                    .help(commands.localTaskHint ?? "With the microphone on, speech in any app can reach the model and start tasks. Say “stop” to interrupt.")
             }
             .toggleStyle(.switch).controlSize(.small)
             HStack(spacing: 9) {
@@ -800,8 +814,7 @@ private struct TaskBar: View {
             }
             if !commands.busy || commands.planning {
                 HStack {
-                    TextField(commands.planning ? "Correct the current task or add a follow-up" :
-                              (session.shortcutAvailable ? "Describe a task  ·  Control–Space from any app" : "Describe a task"),
+                    TextField(fieldTitle,
                               text: Binding(get: { commands.draft }, set: { inputs.updateTypedDraft($0) }))
                         .textFieldStyle(.roundedBorder).focused($typing).onSubmit { sendTask() }
                         .simultaneousGesture(TapGesture().onEnded { commands.setEditingUpdate(true) })
@@ -817,6 +830,8 @@ private struct TaskBar: View {
             } else if planning && !commands.busy {
                 Text("Speech in any app can start a task when the microphone is on. The selected model can receive controls and window images. Actions run automatically.")
                     .font(.caption).foregroundStyle(.secondary)
+            } else if let hint = commands.localTaskHint, !commands.busy {
+                Text(hint).font(.caption).foregroundStyle(.secondary)
             }
         }
         .onChange(of: typing) { _, focused in if !focused { inputs.endTyping() } }

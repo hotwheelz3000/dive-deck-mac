@@ -269,6 +269,7 @@ final class InputController: ObservableObject {
             if let speechError { return speechError + " You can keep talking." }
             if !voice.response.isEmpty && commands.result.isEmpty { return voice.response }
             let input = voice.inputName.map { $0 + " · " } ?? ""
+            if let hint = commands.localTaskHint { return input + hint }
             return input + "Say your request, then pause for about two seconds. No wake phrase needed."
         }
     }

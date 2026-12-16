@@ -37,6 +37,7 @@ final class PreviewExportTests: XCTestCase {
             .clipShape(RoundedRectangle(cornerRadius: 18))
         try export(menu, to: directory.appendingPathComponent("Menu.png"))
         try export(hud, to: directory.appendingPathComponent("HUD.png"))
+        try export(tuning, to: directory.appendingPathComponent("LocalMode.png"))
         commands.mode = .act
         try export(tuning, to: directory.appendingPathComponent("Tuning.png"))
         try export(menu, to: directory.appendingPathComponent("Act.png"))

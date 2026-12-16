@@ -45,10 +45,24 @@ struct TaskPlan: Codable, Equatable {
                           options: .regularExpression) != nil
     }
 
+    /// An unqualified retry of the immediately preceding interruption has
+    /// one possible referent. Never let a rewritten outline dilute its limits.
+    /// A qualifier, partial transcript or intervening turn needs interpretation.
+    static func directRetry(_ words: String, partial: Bool, recent: [TaskTurn], interruptedID: Int?) -> Self? {
+        guard !partial, let id = interruptedID, let prior = recent.last, prior.id == id,
+              prior.outcome == .blocked || prior.outcome == .unverified,
+              !prior.steps.isEmpty, prior.checklist?.items.count == prior.steps.count else { return nil }
+        let phrase = words.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard phrase.range(of: #"^(?:please[,\s]+)?(?:try (?:it |that )?(?:now|again)|retry(?: it| that)?|keep going|resume(?: the task)?|continue)(?:,? please)?[.!]?$"#,
+                           options: .regularExpression) != nil else { return nil }
+        return Self(intent: .act, steps: prior.steps, needsWindow: true, continuePrevious: true,
+                    relatedTurn: id, resumeUnfinished: true)
+    }
+
     func isWaitingStep(_ number: Int?) -> Bool {
         guard let number, number > 0, number <= steps.count else { return false }
         let title = steps[number - 1].lowercased()
-        return title.range(of: #"^(?:(?:wait|pause|stop) (?:for (?:the )?(?:user|me|your|my)|here|there|until (?:the )?(?:user|i|you))|await (?:the )?user)\b"#,
+        return title.range(of: #"^(?:(?:wait|pause|stop) (?:for (?:the )?(?:user|me|your|my)|here|there|until (?:the )?(?:user|i|you))|await (?:the )?user|(?:stop|pause) and (?:report|await|wait))\b"#,
                            options: .regularExpression) != nil
     }
 

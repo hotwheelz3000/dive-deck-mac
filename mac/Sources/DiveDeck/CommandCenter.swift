@@ -151,6 +151,17 @@ final class CommandCenter: NSObject, ObservableObject {
     @Published var useModel = true {
         didSet { if oldValue != useModel { cancel(reason: "Planner changed"); forgetConversation() } }
     }
+    var modelTasksEnabled: Bool { mode == .act && useModel && modelSession != nil }
+
+    var localTaskHint: String? {
+        switch mode {
+        case .watch: return "Watch reports local information. Choose Act to run tasks by voice or text."
+        case .guide: return "Guide points out controls. Choose Act to run tasks by voice or text."
+        case .act where !useModel: return "Local commands only. Turn on Use model for multi-step tasks."
+        case .act where modelSession == nil: return "Local commands only. Connect a task model in Live tuning."
+        case .act: return nil
+        }
+    }
     @Published private(set) var progress: TaskProgress?
     @Published private(set) var hasContext = false
     private var conversation = TaskConversation()
@@ -303,13 +314,13 @@ final class CommandCenter: NSObject, ObservableObject {
         busy = true
         event(.input, source.rawValue, text)
         let parsed = DesktopIntent.parse(text)
-        if let session = modelSession, mode == .act, source != .menu, parsed != .cancel,
-           parsed != .clearScreenNote, useModel {
+        if modelTasksEnabled, let session = modelSession, source != .menu, parsed != .cancel,
+           parsed != .clearScreenNote {
             proposeGoal(text, session: session, partialSpeech: source == .voice && partialSpeech)
             return
         }
         guard let intent = parsed else {
-            result = "No matching command. Try “Open Calculator” or “Show me Search”, or enable Use model for a custom task."
+            result = "No matching local command. " + (localTaskHint ?? "Try a task in Act.")
             event(.error, "\(mode.rawValue) · No action matched", result)
             finish()
             return
@@ -634,9 +645,15 @@ final class CommandCenter: NSObject, ObservableObject {
                     throw CommandProblem("Connection or mode changed. Ask again.")
                 }
                 if task.outline == nil {
-                    let proposedPlan = try await task.endpoint.outline(goal: task.request, recent: task.recent, session: network,
-                                                                  speech: commandSource == .voice,
-                                                                  partialSpeech: task.partialSpeech)
+                    let proposedPlan: TaskPlan
+                    if let retry = TaskPlan.directRetry(task.request, partial: task.partialSpeech, recent: task.recent,
+                                                       interruptedID: interrupted?.id) {
+                        proposedPlan = retry
+                    } else {
+                        proposedPlan = try await task.endpoint.outline(goal: task.request, recent: task.recent, session: network,
+                                                                       speech: commandSource == .voice,
+                                                                       partialSpeech: task.partialSpeech)
+                    }
                     try Task.checkCancellation()
                     if !proposedPlan.isRequest {
                         event(.decision, "Speech ignored", "No request detected. Listening continues.")
@@ -762,7 +779,7 @@ final class CommandCenter: NSObject, ObservableObject {
                         previousDialog = map.dialog
                         task.expandedMenu = nil
                     }
-                    if map.dialog != nil, task.outline?.requiresAction == true, task.outline?.stopAtPrompt != true {
+                    if map.dialog != nil, task.outline?.requiresAction == true {
                         if map.hasProtectedFields || map.dialog?.kind == .system {
                             throw CommandProblem("A protected or system prompt in \(map.name) needs you. Handle it, then say “try now”.")
                         }
@@ -898,9 +915,30 @@ final class CommandCenter: NSObject, ObservableObject {
                         continue
                     }
                     let pauseRequested = task.outline?.requiresAction == true && TaskPlan.asksToPause(task.request)
+                    var checkedAtPause: TaskReview?
                     if pauseRequested, task.feedback.hasActed, !["done", "ask"].contains(step.action),
                        task.outline?.isWaitingStep(step.milestone) == true {
                         step = MacStep(action: "done", id: nil, value: "I paused as requested.", milestone: step.milestone)
+                    } else if pauseRequested, task.feedback.hasActed,
+                              !["done", "ask", "view", "inspectMenu", "wait"].contains(step.action) {
+                        // Verify the requested stopping point *before* a new
+                        // input. A planner can overlook "wait for me" even
+                        // while proposing a perfectly valid control.
+                        result = "Checking where to pause…"
+                        let check = try await reviewCurrent(task, map: map, recognized: recognized, image: image, network: network)
+                        try Task.checkCancellation()
+                        if inputPending { continue }
+                        if check.status != .incomplete {
+                            checkedAtPause = check
+                            step = MacStep(action: "done", id: nil, value: "I paused as requested.", milestone: step.milestone)
+                            event(.decision, "Paused before further input", check.status.rawValue)
+                        }
+                    }
+                    if pauseRequested, step.action == "pressSequence",
+                       let first = try step.buttonSequence(in: available).first {
+                        // Observe between presses when the user set a stopping
+                        // point. Other goals can still use the full sequence.
+                        step = first
                     }
                     let previousIndex = progress?.index
                     if !["done", "ask"].contains(step.action) { progress?.begin(step.milestone) }
@@ -933,11 +971,9 @@ final class CommandCenter: NSObject, ObservableObject {
                         if step.action == "done", task.outline?.requiresAction == true,
                            !localVerification || remaining || task.outline?.transferText == true {
                             result = "Checking the result in " + map.name + "…"
-                            var review = try await task.endpoint.review(goal: task.request, app: map.name,
-                                controls: controls, history: task.feedback.attempts, recognized: recognized,
-                                image: image, session: network, previous: task.reference,
-                                steps: task.outline?.steps ?? [], startingText: task.feedback.startingLabels,
-                                dialog: map.dialog, transfer: task.transfer, checklist: progress?.checklist)
+                            var review: TaskReview
+                            if let checkedAtPause { review = checkedAtPause }
+                            else { review = try await reviewCurrent(task, map: map, recognized: recognized, image: image, network: network) }
                             try Task.checkCancellation()
                             if inputPending { continue }
                             if let checklist = progress?.checklist { review = review.withElapsedTimes(checklist) }
@@ -1082,6 +1118,14 @@ final class CommandCenter: NSObject, ObservableObject {
                 if !busy { showResult?() }
             }
         }
+    }
+
+    private func reviewCurrent(_ task: Goal, map: ControlMap, recognized: [String],
+                               image: Data?, network: URLSession) async throws -> TaskReview {
+        try await task.endpoint.review(goal: task.request, app: map.name, controls: map.planningControls,
+            history: task.feedback.attempts, recognized: recognized, image: image, session: network,
+            previous: task.reference, steps: task.outline?.steps ?? [], startingText: task.feedback.startingLabels,
+            dialog: map.dialog, transfer: task.transfer, checklist: progress?.checklist)
     }
 
     /// Keep the microphone and keyboard responsive. Follow-ups don't restart

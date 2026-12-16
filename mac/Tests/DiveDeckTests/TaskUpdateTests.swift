@@ -4,6 +4,25 @@ import XCTest
 @testable import DiveDeck
 
 final class TaskUpdateTests: XCTestCase {
+    func testDirectRetryOnlyBindsAnUnqualifiedRequestToTheLatestInterruptedTurn() {
+        var previous = TaskTurn(request: "Open the report and wait for me.", reply: "Blocked",
+                                app: "Editor", actions: [], id: 2, outcome: .blocked, steps: ["Open the report"],
+                                checklist: TaskChecklist(count: 1))
+        func match(_ words: String, partial: Bool = false, id: Int = 2) -> TaskPlan? {
+            TaskPlan.directRetry(words, partial: partial, recent: [previous], interruptedID: id)
+        }
+        for words in ["Try now.", "Please, try it again", "Keep going", "Retry that!"] {
+            XCTAssertTrue(match(words)?.canResumeChecklist(from: previous) == true)
+        }
+        for words in ["Try now but use the other window", "Don't continue", "They said try now", "Try now?", "Go ahead"] {
+            XCTAssertNil(match(words))
+        }
+        XCTAssertNil(match("Try now", partial: true))
+        XCTAssertNil(match("Try now", id: 1))
+        previous.outcome = .verified
+        XCTAssertNil(match("Try now"))
+    }
+
     func testReportedSpeechAndPauseConstraintsRemainDistinctFromDirectRequests() {
         XCTAssertTrue(TaskPlan.isReportedSpeech("I was saying he asked me to open his messages yesterday"))
         XCTAssertTrue(TaskPlan.isReportedSpeech("She just told us to send it"))

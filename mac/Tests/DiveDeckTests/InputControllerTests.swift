@@ -286,6 +286,37 @@ final class InputControllerTests: XCTestCase {
         return UserDefaults(suiteName: suite)!
     }
 
+    func testVoiceAndTypedRoutingReflectTheActiveModeAndModelSetting() {
+        let session = LiveSession()
+        let commands = CommandCenter(observeWorkspace: false)
+        commands.modelSession = session
+        let voice = VoiceSession()
+        let inputs = InputController(voice: voice, commands: commands, defaults: preferences()) {
+            let id = voice.beginSimulatedUtterance()
+            voice.meter(0, id: id)
+        }
+        inputs.setMicrophone(true)
+        defer { inputs.setMicrophone(false) }
+        for mode in [CommandCenter.Mode.watch, .guide] {
+            commands.mode = mode
+            XCTAssertTrue(commands.useModel)
+            XCTAssertFalse(commands.modelTasksEnabled)
+            XCTAssertFalse(voice.modelVoice)
+            XCTAssertTrue(commands.localTaskHint?.contains(mode.rawValue) == true)
+            commands.submit("Find the forecast and write a short report")
+            XCTAssertTrue(commands.result.contains("Choose Act"), commands.result)
+            XCTAssertFalse(commands.busy)
+        }
+        commands.mode = .act
+        XCTAssertNil(commands.localTaskHint)
+        XCTAssertTrue(commands.modelTasksEnabled && voice.modelVoice)
+        commands.useModel = false
+        XCTAssertFalse(commands.modelTasksEnabled || voice.modelVoice)
+        XCTAssertTrue(commands.localTaskHint?.contains("Use model") == true)
+        commands.useModel = true
+        XCTAssertTrue(commands.modelTasksEnabled && voice.modelVoice)
+    }
+
     func testLaunchDefaultsAndModePersistIndependentlyOfSession() async {
         let settings = preferences()
         let voice = VoiceSession()

@@ -141,8 +141,85 @@ private final class PracticeBoard: NSObject {
     }
 }
 
+/// Deliberately proposes a valid extra button, both in a batch and as a
+/// fresh action. Only the observed game state can satisfy the stopping point.
+private final class PausePlanner: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        do {
+            let stream = try XCTUnwrap(request.httpBody.map(InputStream.init(data:)) ?? request.httpBodyStream)
+            stream.open()
+            defer { stream.close() }
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: stream) as? [String: Any])
+            let messages = try XCTUnwrap(payload["messages"] as? [[String: Any]])
+            let input = try XCTUnwrap(messages.last?["content"] as? String)
+            let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any])
+            let answer: String
+            if let request = data["currentRequest"] as? String {
+                XCTAssertTrue(request.contains("wait for me"), "An explicit retry should reuse the saved plan.")
+                answer = #"{"intent":"act","steps":["Open Practice Board","Start and move once","Stop and report the state"],"checks":["launch","result","result"],"needsWindow":false,"continuePrevious":false}"#
+            } else if let labels = data["visibleText"] as? [String] {
+                XCTAssertTrue((data["request"] as? String)?.contains("wait for me") == true)
+                answer = labels.contains("Moves made 1") ?
+                    #"{"status":"verified","verifiedSteps":[1,2],"missingSteps":[]}"# :
+                    #"{"status":"incomplete","verifiedSteps":[1],"missingSteps":[2]}"#
+            } else if let items = data["controls"] as? [[String: Any]] {
+                XCTAssertTrue((data["goal"] as? String)?.contains("wait for me") == true)
+                let labels = items.compactMap { $0["label"] as? String }
+                if labels.isEmpty {
+                    answer = #"{"action":"openApp","id":null,"value":"Practice Board","milestone":1}"#
+                } else if labels.contains("Ready to play") {
+                    answer = #"{"action":"AXPress","id":4,"value":"","milestone":2}"#
+                } else if labels.contains("Moves made 0") {
+                    answer = #"{"action":"pressSequence","id":null,"value":"Make move|Finish","milestone":2}"#
+                } else {
+                    answer = #"{"action":"AXPress","id":6,"value":"","milestone":2}"#
+                }
+            } else { throw URLError(.cannotDecodeRawData) }
+            let reply = try JSONSerialization.data(withJSONObject: ["choices":[["message":["content":answer]]]])
+            let response = try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 200,
+                                                         httpVersion: nil, headerFields: nil))
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: reply)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+}
+
 @MainActor
 final class TaskWorkflowTests: XCTestCase {
+    func testRetryKeepsThePauseEvenWhenThePlannerProposesExtraPresses() async throws {
+        _ = NSApplication.shared
+        let board = PracticeBoard()
+        let session = LiveSession()
+        session.baseURL = "https://pause.invalid/v1"
+        session.model = "test-planner"
+        let center = board.makeCenter {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [PausePlanner.self]
+            return URLSession(configuration: config)
+        }
+        center.modelSession = session
+        board.allowPlay = false
+        center.submit("Open Practice Board, start the game, make one move and wait for me.")
+        await center.waitForCommand()
+        XCTAssertTrue(center.result.contains("temporarily unavailable"), center.result)
+        XCTAssertTrue(board.pressed.isEmpty)
+        board.allowPlay = true
+        center.submit("Try now.", source: .voice)
+        await center.waitForCommand()
+        XCTAssertEqual(board.launches, 1)
+        XCTAssertEqual(board.pressed, ["Play", "Make move"], center.result)
+        XCTAssertEqual(board.status.stringValue, "Game in progress")
+        let entries = center.log.entries
+        XCTAssertTrue(entries.contains { $0.title == "Resuming checklist" })
+        XCTAssertTrue(entries.contains { $0.title == "Paused before further input" })
+        XCTAssertTrue(entries.contains { $0.title == "Checklist complete" && $0.detail == "2 of 2 verified" })
+    }
+
     private func liveSession() throws -> LiveSession {
         let env = ProcessInfo.processInfo.environment
         guard let url = env["DIVE_DECK_PLANNER_TEST_URL"], let model = env["DIVE_DECK_PLANNER_TEST_MODEL"] else {

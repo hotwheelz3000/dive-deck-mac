@@ -25,7 +25,7 @@ cd dive-deck-mac
 
 1. Open **Live tuning** from the mint double chevrons in the menu bar. Choose a **Task model** and configure [your provider](mac/README.md#choose-a-task-model).
 2. Enable **Accessibility** for Dive Deck to read and operate Mac controls. Allow **Screen Recording** for visual tasks. Microphone and Speech Recognition are needed for voice input.
-3. Choose **Act** and leave **Use model** on. Press **Control–Space** to type, or speak while the microphone is on. No wake phrase is required.
+3. Choose **Act** beside **Mac tasks** in Live tuning and leave **Use model** on. Check that the button reads **Run task**. Press **Control–Space** to type, or speak while the microphone is on. No wake phrase is required.
 4. To try the example above, run `./mac/demo.sh` from this repo. It opens a forecast and an empty, temporary notebook. Submit the quoted request in Dive Deck. The forecast is drawn as an image, so use a vision-capable model.
 
 **Stay nearby while Act is enabled.** Actions run automatically. Speech from another person or a speaker can start a task. Screen preview and the microphone start with permission by default. The menu’s gear changes those defaults. Repeated video sharing and spoken replies start off. An individual task can still send a window image and visible text to your chosen model. [Review the data flows](SECURITY.md) before using real accounts or documents.

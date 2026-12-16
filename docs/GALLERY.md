@@ -40,6 +40,12 @@ In the live log, **Transcript** gives each phrase a sequence number and time ran
 
 [![Detail of a completed checklist with the task trace](media/event.png)](media/event.png)
 
+## Pick the task mode
+
+Select **Act** beside **Mac tasks** for model-driven voice and text. **Guide** and **Watch** run local commands.
+
+[![Guide selected with a local command field and an explanation of how to switch to Act](media/guide.png)](media/guide.png)
+
 ## Configure a provider
 
 [![OpenAI-compatible base URL, task model, Jev and capture settings](media/tuning.png)](media/tuning.png)

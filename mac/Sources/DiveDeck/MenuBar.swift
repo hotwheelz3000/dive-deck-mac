@@ -84,8 +84,12 @@ struct MenuBar: View {
                     Toggle("Microphone at launch", isOn: $inputs.microphoneAtLaunch)
                     Divider()
                     Toggle("Show action pointer", isOn: $showActionPointer)
-                    Toggle("Use model", isOn: $commands.useModel)
-                    if session.provider.supportsSpeech { Toggle("Speak replies", isOn: $inputs.speakReplies) }
+                    if commands.mode == .act {
+                        Toggle("Use model", isOn: $commands.useModel).disabled(commands.busy)
+                    }
+                    if commands.modelTasksEnabled && session.provider.supportsSpeech {
+                        Toggle("Speak replies", isOn: $inputs.speakReplies)
+                    }
                     Button("Forget conversation") { commands.forgetConversation() }
                         .disabled(commands.busy || !commands.hasContext)
                 } label: {
@@ -182,7 +186,6 @@ struct MenuBar: View {
                 Button {
                     guard !active else { return }
                     typing = false
-                    clearGuide()
                     commands.mode = mode
                 } label: {
                     Text(mode.rawValue).fontWeight(active ? .semibold : .regular)
@@ -192,6 +195,7 @@ struct MenuBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(commands.busy)
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
@@ -221,7 +225,7 @@ struct MenuBar: View {
                     if enabled { typing = false }
                     inputs.setMicrophone(enabled)
                 }))
-                .help("Speech in any app can go to the model and start tasks. Switch off to stop listening.")
+                .help(commands.localTaskHint ?? "Speech in any app can go to the model and start tasks. Switch off to stop listening.")
             }
             Divider()
             switchRow("Screen descriptions", icon: "video", detail: session.observing ? "On" : "Off", on: Binding(
@@ -278,7 +282,7 @@ struct MenuBar: View {
                 .accessibilityLabel("Focus command field")
                 .help("Type a command (⌘K)")
                 TextField(commands.planning ? "Correct this task or add a follow-up" :
-                          (commands.mode == .act && commands.useModel ? "Describe a task" : "Type a command"),
+                          (commands.modelTasksEnabled ? "Describe a task" : "Type a local command"),
                           text: Binding(get: { commands.draft }, set: { inputs.updateTypedDraft($0) }))
                     .textFieldStyle(.plain)
                     .focused($typing)
@@ -286,7 +290,7 @@ struct MenuBar: View {
                     .onSubmit { submit() }
                     .onExitCommand { typing = false }
                 Button(action: submit) {
-                    if commands.useModel && commands.mode == .act {
+                    if commands.modelTasksEnabled {
                         Text(commands.planning ? "Update" : "Run task").font(.callout.bold())
                     } else {
                         Image(systemName: "arrow.up.circle.fill").font(.title2)
@@ -295,7 +299,7 @@ struct MenuBar: View {
                 .buttonStyle(.borderless)
                 .disabled(commands.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel(commands.planning ? "Update task" :
-                    (commands.useModel && commands.mode == .act ? "Run task" : "Submit command"))
+                    (commands.modelTasksEnabled ? "Run task" : "Submit command"))
                 .help("Send command (Return)")
             }
             .padding(.vertical, 6).padding(.horizontal, 8)
