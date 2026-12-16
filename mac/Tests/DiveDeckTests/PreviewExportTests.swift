@@ -23,6 +23,12 @@ final class PreviewExportTests: XCTestCase {
         let suite = "io.github.techman44.DiveDeck.preview." + UUID().uuidString
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
         commands.modelSession = session
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        preferences.set(MemoryRetention.month.rawValue, forKey: "taskMemory.retention")
+        let memory = TaskMemory(archive: TaskArchive(directory: directory.appendingPathComponent("Preview-only"),
+            semantic: false, keyProvider: { _ in throw MemoryProblem.key }), defaults: preferences)
+        commands.memory = memory
+        commands.showMemory = {}
         let inputs = InputController(voice: voice, commands: commands, defaults: try XCTUnwrap(UserDefaults(suiteName: suite)),
                                      listen: {})
         commands.mode = .guide
@@ -58,6 +64,25 @@ final class PreviewExportTests: XCTestCase {
         session.activeStep = nil
         session.taskRunning = false
         session.taskActivity = ""
+        let start = Date(timeIntervalSince1970: 1_782_958_320)
+        let first = SpeechTimecode(sequence: 12, start: start, end: start + 5.52, estimated: false)
+        let update = SpeechTimecode(sequence: 13, start: start + 8.24, end: start + 10.81, estimated: false)
+        var record = TaskMemoryRecord(.init("Read the forecast, put it in a note, then circle the temperature.",
+                                           voice: true, speech: first))
+        record.inputs.append(.init("Actually, use one sentence in the same note.", voice: true, speech: update, steps: [3]))
+        var checked = progress
+        checked.checklist.confirm(3, with: .textReadBack)
+        checked.begin(4)
+        checked.checklist.confirm(4, with: .overlay)
+        record.update(state: .verified, reply: "I wrote the forecast in Practice Notebook and circled 19°C.",
+                      app: "Practice Notebook", progress: checked, keys: [], at: start + 22)
+        var second = TaskMemoryRecord(.init("Which forecast did we use last time?", voice: false, time: start - 100))
+        second.update(state: .answered, reply: "The harbor forecast.", app: nil, progress: nil, keys: [], at: start - 98)
+        var third = TaskMemoryRecord(.init("Open the tide chart and find the next high tide.", voice: true, time: start - 5500))
+        third.update(state: .blocked, reply: "The chart is offline.", app: "Forecast Reader", progress: nil,
+                     keys: [], at: start - 5490)
+        try export(TaskMemoryView(memory: memory, commands: commands, session: session, initialEntries: [record, second, third])
+            .frame(width: 940, height: 650), to: directory.appendingPathComponent("Memory.png"))
         for provider in [ModelProvider.chatGPT, .anthropic, .openAI] {
             session.selectProvider(provider)
             try export(ProviderSettings(session: session, check: VideoCheck())

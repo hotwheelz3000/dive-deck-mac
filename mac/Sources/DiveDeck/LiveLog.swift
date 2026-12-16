@@ -3,7 +3,7 @@ import Foundation
 
 /// Local wall-clock bounds of a phrase, independent of model and UI latency.
 /// Some partial results have no segment timings. Mark those times as estimates.
-struct SpeechTimecode: Equatable {
+struct SpeechTimecode: Codable, Equatable, Sendable {
     let sequence: Int
     let start: Date
     let end: Date
@@ -110,7 +110,7 @@ final class LiveLog: ObservableObject {
     }
 
     // Redact before publishing. Treat the log as sensitive even after these substitutions.
-    private static func sanitize(_ raw: String, keys: [String]) -> String {
+    nonisolated static func sanitize(_ raw: String, keys: [String], byteLimit: Int = 16384) -> String {
         var text = raw
         for key in keys where !key.isEmpty {
             text = text.replacingOccurrences(of: key, with: "[redacted]")
@@ -126,6 +126,6 @@ final class LiveLog: ObservableObject {
         ] {
             text = text.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
         }
-        return text.utf8.count > 16384 ? String(decoding: text.utf8.prefix(16384), as: UTF8.self) + "…" : text
+        return text.utf8.count > byteLimit ? String(decoding: text.utf8.prefix(byteLimit), as: UTF8.self) + "…" : text
     }
 }

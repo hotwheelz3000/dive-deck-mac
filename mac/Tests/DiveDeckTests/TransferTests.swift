@@ -28,7 +28,36 @@ private final class MapOnlyStub: URLProtocol {
             let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
             let input = try XCTUnwrap(messages.last?["content"] as? String)
             let answer: String
-            if request.url?.host == "timer.invalid" {
+            if request.url?.host == "recall.invalid" {
+                let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any])
+                let memories = data["olderTasks"] as? [[String: Any]]
+                if let request = data["currentRequest"] as? String {
+                    if request == "The ferry was here yesterday" {
+                        XCTAssertNil(memories)
+                        answer = #"{"steps":["Ignore"],"intent":"ignore","needsWindow":false,"continuePrevious":false}"#
+                    } else if request == "Remember the ferry?" && memories != nil {
+                        // A memory must never promote an informational question
+                        // into an action, even if the second model pass tries.
+                        answer = #"{"steps":["Open the report"],"intent":"act","needsWindow":true,"continuePrevious":true}"#
+                    } else {
+                        answer = #"{"steps":["Explain"],"intent":"answer","needsWindow":false,"continuePrevious":false}"#
+                    }
+                } else if let memories {
+                    XCTAssertEqual(memories.count, 1)
+                    XCTAssertEqual(memories[0]["request"] as? String, "Find the original ferry timetable.")
+                    XCTAssertEqual(memories[0]["corrections"] as? [String], ["Use the second sailing."])
+                    XCTAssertEqual(memories[0]["result"] as? String, "Voyage 417, Pier 8.")
+                    XCTAssertEqual(memories[0]["outcome"] as? String, "Verified")
+                    XCTAssertFalse(input.contains("different-connection"))
+                    XCTAssertFalse(input.contains("unrelated old text"))
+                    XCTAssertFalse(input.contains("current-connection-key"))
+                    XCTAssertEqual(data["activeApp"] as? String, "Mac desktop")
+                    XCTAssertTrue((data["controls"] as? [[String: Any]])?.isEmpty == true)
+                    answer = #"{"action":"done","id":null,"value":"Voyage 417, Pier 8.","milestone":1}"#
+                } else {
+                    answer = #"{"action":"done","id":null,"value":"No matching context.","milestone":1}"#
+                }
+            } else if request.url?.host == "timer.invalid" {
                 let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any])
                 if let update = (data["newSpeech"] ?? data["typedUpdate"]) as? String {
                     if update == "Then tell me what happened" {
@@ -70,6 +99,14 @@ private final class MapOnlyStub: URLProtocol {
                     }
                 } else if let request = data["currentRequest"] as? String {
                     switch request {
+                    case "Continue the selected task", "Continue":
+                        XCTAssertEqual((data["recentConversation"] as? [[String: Any]])?.count, 0)
+                        if let memories = data["olderTasks"] as? [[String: Any]] {
+                            XCTAssertEqual(memories.first?["request"] as? String, "Explain the ferry route.")
+                        }
+                        answer = #"{"steps":["Explain the ferry route"],"needsWindow":false,"intent":"answer","continuePrevious":false}"#
+                    case "What is two plus two?":
+                        answer = #"{"steps":["Answer"],"needsWindow":false,"intent":"answer","continuePrevious":false}"#
                     case "Keep going":
                         answer = #"{"steps":["Continue"],"needsWindow":true,"intent":"act","continuePrevious":true,"relatedTurn":1,"resumeUnfinished":true}"#
                     case "Then read it back":
@@ -106,7 +143,13 @@ private final class MapOnlyStub: URLProtocol {
                         XCTAssertTrue(input.contains("17°C"))
                         XCTAssertFalse((data["unfinishedSteps"] as? [Int])?.contains(1) == true)
                     }
-                    if goal == "Then read it back" {
+                    if goal == "Continue" || goal == "Continue the selected task" {
+                        XCTAssertNotNil(data["olderTasks"])
+                        XCTAssertFalse(input.contains("write a report in TextEdit"))
+                        answer = #"{"action":"done","id":null,"value":"Ferry route explained.","milestone":1}"#
+                    } else if goal == "What is two plus two?" {
+                        answer = #"{"action":"done","id":null,"value":"Four.","milestone":1}"#
+                    } else if goal == "Then read it back" {
                         answer = #"{"action":"done","id":null,"value":"I read it back.","milestone":1}"#
                     } else if app == "Browser" {
                         answer = #"{"action":"openApp","id":null,"value":"TextEdit","milestone":2}"#
@@ -442,6 +485,212 @@ final class TransferTests: XCTestCase {
         }
         center.modelSession = session
         return center
+    }
+
+    private func sessionHistory(_ center: CommandCenter) throws -> TaskMemory {
+        let suite = "DiveDeck.fixture." + UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { preferences.removePersistentDomain(forName: suite) }
+        let memory = TaskMemory(archive: TaskArchive(directory: URL.temporaryDirectory.appendingPathComponent(suite),
+            semantic: false, keyProvider: { _ in throw MemoryProblem.key }), defaults: preferences)
+        center.memory = memory
+        return memory
+    }
+
+    private func timetable(_ memory: TaskMemory, _ scope: MemoryScope) {
+        let date = Date() - 86400
+        var entry = TaskMemoryRecord(.init("Find the original ferry timetable.", voice: true, time: date))
+        entry.inputs.append(.init("Use the second sailing.", voice: true, time: date + 10, steps: [2]))
+        entry.update(state: .verified, reply: "Voyage 417, Pier 8.", app: "Forecast Reader",
+                     progress: nil, keys: [], at: date + 30)
+        memory.save(entry, scope: scope)
+        for index in 0..<25 {
+            memory.save(TaskMemoryRecord(.init("unrelated old text \(index)", voice: false)), scope: scope)
+        }
+    }
+
+    func testMemoryIntentScreeningAndSelectionDoNotLeakTheRestOfTheArchive() async throws {
+        let fixture = TransferFixture()
+        let session = LiveSession()
+        session.baseURL = "https://recall.invalid/v1"
+        session.model = "test-planner"
+        session.editKey("current-connection-key")
+        let center = fixture.makeCenter {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [MapOnlyStub.self]
+            return URLSession(configuration: configuration)
+        }
+        center.modelSession = session
+        let scope = try XCTUnwrap(session.memoryScope)
+        let memory = try sessionHistory(center)
+        timetable(memory, scope)
+        let other = try XCTUnwrap(MemoryScope(provider: .compatible, address: session.baseURL, credential: "other"))
+        memory.save(TaskMemoryRecord(.init("ferry different-connection", voice: false)), scope: other)
+        center.submit("The ferry was here yesterday", source: .voice)
+        await center.waitForCommand()
+        let snapshot = await memory.search("", mode: .smart, scope: scope)
+        XCTAssertEqual(snapshot.total, 26)
+        XCTAssertFalse(center.hasContext)
+        XCTAssertFalse(center.log.entries.contains { $0.title == "Recalled earlier tasks" })
+        center.submit("Remember the ferry?", source: .voice)
+        await center.waitForCommand()
+        XCTAssertEqual(center.result, "Model · Voyage 417, Pier 8.", trace(center))
+        XCTAssertEqual(center.log.entries.filter { $0.title == "Recalled earlier tasks" }.count, 1)
+        center.forgetConversation()
+        memory.automatic = false
+        center.submit("Remember the ferry?")
+        await center.waitForCommand()
+        XCTAssertEqual(center.result, "Model · No matching context.", trace(center))
+        let picked = try XCTUnwrap(snapshot.entries.last)
+        memory.select(picked, scope: scope)
+        center.submit("Explain it")
+        await center.waitForCommand()
+        XCTAssertNil(memory.selected)
+        XCTAssertEqual(center.result, "Model · Voyage 417, Pier 8.", trace(center))
+        XCTAssertTrue(fixture.opened.isEmpty && fixture.written.isEmpty && fixture.pages.isEmpty)
+        center.forgetConversation(eraseRecent: true)
+        let kept = await memory.search("", mode: .smart, scope: scope)
+        XCTAssertEqual(kept.total, 27)
+        XCTAssertTrue(kept.entries.contains { $0.id == picked.id })
+    }
+
+    func testMemorySelectionHasPriorityOverUnrelatedBlockedTask() async throws {
+        let fixture = TransferFixture()
+        let session = LiveSession()
+        let center = amendedChain(fixture, session: session)
+        let scope = try XCTUnwrap(session.memoryScope)
+        let memory = try sessionHistory(center)
+        let earlier = TaskMemoryRecord(.init("Explain the ferry route.", voice: false))
+        memory.save(earlier, scope: scope)
+        fixture.interruptFirstWrite = true
+        center.submit("Read this forecast, write a report in TextEdit, and highlight it.")
+        await center.waitForCommand()
+        XCTAssertTrue(center.result.contains("lost focus"), trace(center))
+        memory.select(earlier, scope: scope)
+        center.submit("Continue")
+        await center.waitForCommand()
+        XCTAssertEqual(center.result, "Model · Ferry route explained.", trace(center))
+        XCTAssertTrue(fixture.written.isEmpty)
+        XCTAssertNil(memory.selected)
+        XCTAssertFalse(center.log.entries.contains { $0.title == "Resuming checklist" })
+    }
+
+    func testMemoryCancellationDoesNotResurrectAnOlderBlockedAttempt() async throws {
+        let fixture = TransferFixture()
+        let session = LiveSession()
+        let center = amendedChain(fixture, session: session)
+        let scope = try XCTUnwrap(session.memoryScope)
+        let memory = try sessionHistory(center)
+        fixture.interruptFirstWrite = true
+        center.submit("Read this forecast, write a report in TextEdit, and highlight it.")
+        await center.waitForCommand()
+        XCTAssertTrue(center.result.contains("lost focus"))
+        fixture.interruptFirstWrite = false
+        fixture.beforeDispatch = {
+            fixture.beforeDispatch = nil
+            center.cancel()
+        }
+        center.submit("Keep going")
+        await center.waitForCommand()
+        let cancelled = await memory.search("", mode: .smart, scope: scope)
+        XCTAssertEqual(cancelled.total, 1)
+        XCTAssertEqual(cancelled.entries.first?.state, .cancelled)
+        XCTAssertTrue(fixture.written.isEmpty)
+        center.submit("Keep going", source: .voice)
+        await center.waitForCommand()
+        XCTAssertTrue(center.result.contains("cancelled"), trace(center))
+        XCTAssertTrue(fixture.written.isEmpty)
+        center.forgetConversation(eraseRecent: true)
+        let after = await memory.search("", mode: .smart, scope: scope)
+        XCTAssertTrue(after.entries.isEmpty)
+    }
+
+    func testMemoryRetainsVoiceCorrectionTimingWhenLiveLogIsClearedDuringWork() async throws {
+        let fixture = TransferFixture()
+        fixture.draftWindow = true
+        let session = LiveSession()
+        let center = amendedChain(fixture, session: session)
+        let scope = try XCTUnwrap(session.memoryScope)
+        let memory = try sessionHistory(center)
+        let start = Date()
+        let phrase = SpeechTimecode(sequence: 45, start: start, end: start + 1.25, estimated: false)
+        fixture.afterEntry = {
+            fixture.afterEntry = nil
+            center.submit("Actually use one sentence", source: .voice, voiceTrace: 99, partialSpeech: true, speech: phrase)
+            center.log.clear()
+        }
+        center.submit("Read this forecast, write a report in TextEdit, and highlight it.")
+        await center.waitForCommand()
+        let history = await memory.search("", mode: .smart, scope: scope)
+        let saved = try XCTUnwrap(history.entries.first)
+        XCTAssertEqual(history.total, 1)
+        XCTAssertEqual(saved.inputs.count, 2)
+        XCTAssertEqual(saved.inputs.last?.speech, phrase)
+        XCTAssertTrue(saved.inputs.last?.partial == true)
+        XCTAssertEqual(saved.inputs.last?.kind, .correction)
+        XCTAssertEqual(saved.inputs.last?.text, "Actually use one sentence")
+        XCTAssertTrue(saved.inputs.last?.steps.contains(3) == true)
+        XCTAssertEqual(saved.state, .verified)
+        XCTAssertEqual(saved.checklist?.completed, 4)
+        XCTAssertTrue(fixture.marked)
+    }
+
+    func testMemoryRetryKeepsTheOriginalAndItsProofAfterInterveningQuestions() async throws {
+        let fixture = TransferFixture()
+        let session = LiveSession()
+        let center = amendedChain(fixture, session: session)
+        let scope = try XCTUnwrap(session.memoryScope)
+        let memory = try sessionHistory(center)
+        fixture.interruptFirstWrite = true
+        let words = "Read this forecast, write a report in TextEdit, and highlight it."
+        center.submit(words)
+        await center.waitForCommand()
+        XCTAssertTrue(center.result.contains("lost focus"), trace(center))
+        let snapshot = await memory.search("", mode: .smart, scope: scope)
+        let original = try XCTUnwrap(snapshot.entries.first)
+        XCTAssertEqual(original.state, .blocked)
+        for _ in 0..<4 {
+            center.submit("What is two plus two?")
+            await center.waitForCommand()
+            XCTAssertEqual(center.result, "Model · Four.")
+        }
+        fixture.interruptFirstWrite = false
+        center.submit("Keep going", source: .voice)
+        await center.waitForCommand()
+        let after = await memory.search("", mode: .smart, scope: scope)
+        XCTAssertEqual(after.total, 5)
+        let rescued = try XCTUnwrap(after.entries.first(where: { $0.id == original.id }))
+        XCTAssertEqual(rescued.inputs.map(\.text), [words, "Keep going"])
+        XCTAssertEqual(rescued.inputs.last?.kind, .retry)
+        XCTAssertEqual(rescued.previousOutcomes.first?.state, .blocked)
+        XCTAssertEqual(rescued.state, .verified, trace(center))
+        XCTAssertEqual(rescued.checklist?.completed, 4)
+        XCTAssertNil(rescued.parent)
+        XCTAssertEqual(fixture.opened, ["TextEdit"])
+        XCTAssertEqual(fixture.written, ["Harbor forecast 17°C"])
+        XCTAssertTrue(fixture.marked)
+        for _ in 0..<12 {
+            center.submit("What is two plus two?")
+            await center.waitForCommand()
+        }
+        center.forgetConversation(eraseRecent: true)
+        let erased = await memory.search("", mode: .smart, scope: scope)
+        XCTAssertEqual(erased.total, 0)
+    }
+
+    func testLiveMemoryFindsAnOlderCorrectedRequestWithoutReplayingIt() async throws {
+        let session = try liveSession()
+        let fixture = TransferFixture()
+        let center = fixture.makeCenter()
+        center.modelSession = session
+        let scope = try XCTUnwrap(session.memoryScope)
+        let memory = try sessionHistory(center)
+        timetable(memory, scope)
+        center.submit("What voyage number and pier did we find for the ferry timetable yesterday? Just answer from our previous conversation. Do not open anything.")
+        await center.waitForCommand()
+        XCTAssertTrue(center.log.entries.contains { $0.title == "Recalled earlier tasks" }, trace(center))
+        XCTAssertTrue(center.result.contains("417") && center.result.contains("8"), trace(center))
+        XCTAssertTrue(fixture.opened.isEmpty && fixture.pages.isEmpty && fixture.written.isEmpty)
     }
 
     func testTimedPauseAcceptsVoiceFollowUpsRevisionsAndImmediateStop() async throws {

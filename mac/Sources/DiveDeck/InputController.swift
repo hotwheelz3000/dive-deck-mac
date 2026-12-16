@@ -155,7 +155,7 @@ final class InputController: ObservableObject {
             }
             self.beforeCommand?()
             self.commands.submit(request, source: .voice, voiceTrace: self.voice.trace,
-                                 partialSpeech: self.voice.usedPartial)
+                                 partialSpeech: self.voice.usedPartial, speech: self.voice.timecode)
         }
         commands.onBusy = { [weak self] busy in
             guard let self else { return }

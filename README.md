@@ -45,6 +45,9 @@ cd dive-deck-mac
 - **Live log → Transcript** shows numbered phrases with start and end times. Click a trace number to see what Dive Deck did with those words. Click any event for its details.
 - **Mute** stops listening while work continues. Say “stop” or click **Cancel task** to cancel the current task and queued requests. **Stop all** ends the session.
 - **Keep going** can resume an interrupted task during the same session. The app can carry recent context across voice and typed requests. **Forget conversation** clears it.
+- **[Task memory](mac/README.md#find-an-earlier-task)** lets you look up the exact wording, corrections and checklist for a past task. Press **⌘Y** to search or choose which task to use next. History lasts until quit by default. Longer retention is encrypted on this Mac.
+
+[![Task memory with a spoken correction to the third step of a verified task](docs/media/memory.png)](docs/media/memory.png)
 
 ## Connect a model
 

@@ -94,6 +94,8 @@ final class CommandCenter: NSObject, ObservableObject {
         let trace: Int
         let partial: Bool
         let source: Source
+        let submitted: Date
+        let speech: SpeechTimecode?
     }
     // The recognizer delivers in order. Keep speech awaiting interpretation
     // separate from requests already scheduled for after the current goal.
@@ -165,6 +167,10 @@ final class CommandCenter: NSObject, ObservableObject {
     @Published private(set) var progress: TaskProgress?
     @Published private(set) var hasContext = false
     private var conversation = TaskConversation()
+    var memory: TaskMemory?
+    var showMemory: (() -> Void)?
+    private var memoryIDs = [Int: UUID]()
+    private var conversationIDs = Set<UUID>()
     // One interrupted task may retain bounded observations in RAM for an
     // explicit retry. They never enter the general conversation or log.
     private struct InterruptedTask {
@@ -174,6 +180,13 @@ final class CommandCenter: NSObject, ObservableObject {
         let plan: TaskPlan
         let transfer: TaskTransfer
         let marked: Bool
+        let checklist: TaskChecklist
+        let record: TaskMemoryRecord?
+        let olderTasks: [TaskRecollection]?
+        let drafts: [Int: DraftRevision]
+        let revising: DraftRevision?
+        let delay: RequestedDelay?
+        let redirectSteps: Set<Int>
     }
     private var interrupted: InterruptedTask?
     private var turnTargets: [Int: NSRunningApplication] = [:]
@@ -246,6 +259,10 @@ final class CommandCenter: NSObject, ObservableObject {
 
     private func resetCommand(_ reason: String, replacing: Bool) {
         if busy { event(.decision, "Command cancelled", reason) }
+        if busy, let goal, goal.outline?.isRequest == true {
+            rememberTurn(goal, reply: reason, outcome: .cancelled)
+        }
+        if busy || !replacing { interrupted = nil }
         if !replacing || busy { onInputBoundary?() }
         setEditingUpdate(false)
         if !replacing || busy { clearPendingInputs(reason) }
@@ -274,7 +291,8 @@ final class CommandCenter: NSObject, ObservableObject {
         log.record(kind, title, detail, trace: trace, context: details)
     }
 
-    func submit(_ text: String, source: Source = .typed, voiceTrace: Int? = nil, partialSpeech: Bool = false) {
+    func submit(_ text: String, source: Source = .typed, voiceTrace: Int? = nil, partialSpeech: Bool = false,
+                speech: SpeechTimecode? = nil) {
         if held != nil, Self.isStop(text) {
             cancel(reason: "Stopped while waiting")
             return
@@ -286,7 +304,7 @@ final class CommandCenter: NSObject, ObservableObject {
                 return
             }
             let phrase = TaskInput(words: text, trace: voiceTrace ?? log.nextTrace(),
-                                   partial: source == .voice && partialSpeech, source: source)
+                                   partial: source == .voice && partialSpeech, source: source, submitted: Date(), speech: speech)
             incoming.append(phrase)
             pendingInputCount = incoming.count + followUps.count
             log.record(source == .voice ? .voice : .decision,
@@ -295,7 +313,7 @@ final class CommandCenter: NSObject, ObservableObject {
             return
         }
         resetCommand("Replaced by a new command", replacing: true)
-        begin(text, source: source, voiceTrace: voiceTrace, partialSpeech: partialSpeech)
+        begin(text, source: source, voiceTrace: voiceTrace, partialSpeech: partialSpeech, submitted: Date(), speech: speech)
     }
 
     static func isStop(_ text: String) -> Bool {
@@ -303,7 +321,8 @@ final class CommandCenter: NSObject, ObservableObject {
         return ["stop", "cancel", "stop task", "cancel task", "stop now", "cancel everything"].contains(words)
     }
 
-    private func begin(_ text: String, source: Source, voiceTrace: Int?, partialSpeech: Bool) {
+    private func begin(_ text: String, source: Source, voiceTrace: Int?, partialSpeech: Bool,
+                       submitted: Date, speech: SpeechTimecode?) {
         trace = voiceTrace ?? log.nextTrace()
         commandSource = source
         heardRequest = nil
@@ -316,7 +335,8 @@ final class CommandCenter: NSObject, ObservableObject {
         let parsed = DesktopIntent.parse(text)
         if modelTasksEnabled, let session = modelSession, source != .menu, parsed != .cancel,
            parsed != .clearScreenNote {
-            proposeGoal(text, session: session, partialSpeech: source == .voice && partialSpeech)
+            proposeGoal(text, session: session, partialSpeech: source == .voice && partialSpeech,
+                        submitted: submitted, speech: speech)
             return
         }
         guard let intent = parsed else {
@@ -380,7 +400,8 @@ final class CommandCenter: NSObject, ObservableObject {
                 // Stay busy until the queue drains. Do not play a reply over
                 // the next request or flash the mic off and back on.
                 log.record(.decision, "Starting queued request", next.words, trace: next.trace)
-                begin(next.words, source: next.source, voiceTrace: next.trace, partialSpeech: next.partial)
+                begin(next.words, source: next.source, voiceTrace: next.trace, partialSpeech: next.partial,
+                      submitted: next.submitted, speech: next.speech)
                 return
             }
             trace = nil
@@ -395,7 +416,11 @@ final class CommandCenter: NSObject, ObservableObject {
         forgetConversation()
     }
 
-    func forgetConversation() {
+    func forgetConversation(eraseRecent: Bool = false) {
+        if eraseRecent, let scope = modelSession?.memoryScope, !conversationIDs.isEmpty {
+            memory?.forget(conversationIDs, scope: scope)
+        }
+        memory?.select(nil)
         onInputBoundary?()
         clearPendingInputs("Conversation cleared")
         modelSession?.clearHUDResult()
@@ -421,9 +446,25 @@ final class CommandCenter: NSObject, ObservableObject {
         expireConversation?.cancel()
         expireConversation = nil
         conversation = TaskConversation()
+        memoryIDs.removeAll()
+        conversationIDs.removeAll()
         interrupted = nil
         turnTargets.removeAll()
         hasContext = false
+    }
+
+    private var secretValues: [String] { [modelSession?.apiKey ?? "", modelSession?.decisionKey ?? ""] }
+
+    @discardableResult
+    private func checkpoint(_ task: Goal, state: TaskMemoryRecord.State = .unfinished, reply: String = "") -> TaskMemoryRecord? {
+        guard let memory, let scope = task.scope, var record = task.record,
+              task.outline?.isRequest == true else { return nil }
+        if let parent = task.reference.flatMap({ memoryIDs[$0.id] }), parent != record.id { record.parent = parent }
+        record.update(state: state, reply: reply, app: task.observedAppName ?? task.app?.localizedName,
+                      progress: task.outline?.requiresAction == true ? progress : nil, keys: secretValues)
+        conversationIDs.insert(record.id)
+        memory.save(record, scope: scope)
+        return record
     }
 
     private func rememberTurn(_ task: Goal, reply: String, outcome: TaskTurn.Outcome) {
@@ -435,18 +476,24 @@ final class CommandCenter: NSObject, ObservableObject {
         let actions = task.feedback.attempts.filter { !$0.hasPrefix("FAILED") }.suffix(5).map {
             String($0.prefix(160))
         }
-        let turn = TaskTurn(request: task.request, reply: String(reply.prefix(600)),
+        let turn = TaskTurn(request: task.request, reply: reply.abbreviatedForContext(4096),
                             app: task.observedAppName ?? target?.localizedName ?? parent?.app, actions: actions, outcome: outcome,
                             steps: plan.steps, lastMilestone: progress.map { $0.index + 1 },
                             checklist: plan.requiresAction ? progress?.checklist : nil)
         let id = conversation.append(turn, following: parent)
+        let snapshot = checkpoint(task, state: TaskMemoryRecord.State(rawValue: outcome.rawValue) ?? .unverified, reply: reply)
+        if let snapshot { memoryIDs[id] = snapshot.id }
         let retained = Set(conversation.turns.map(\.id))
+        memoryIDs = memoryIDs.filter { retained.contains($0.key) }
         if let held, !retained.contains(held.prerequisite) {
             discardHeldInputs(reason: "The original task has expired")
         }
-        if plan.requiresAction && (outcome == .blocked || outcome == .unverified) {
+        if plan.requiresAction, let checklist = progress?.checklist,
+           outcome == .blocked || outcome == .unverified || outcome == .clarification {
             interrupted = InterruptedTask(id: id, request: task.request, feedback: task.feedback.resuming(),
-                                          plan: plan, transfer: task.transfer, marked: task.hasMarked)
+                plan: plan, transfer: task.transfer, marked: task.hasMarked, checklist: checklist,
+                record: snapshot, olderTasks: task.endpoint.olderTasks, drafts: task.drafts, revising: task.revising,
+                delay: task.delay, redirectSteps: task.redirectSteps)
         } else if plan.requiresAction || interrupted.map({ !retained.contains($0.id) }) == true {
             interrupted = nil
         }
@@ -455,6 +502,8 @@ final class CommandCenter: NSObject, ObservableObject {
         expireConversation?.cancel()
         expireConversation = Task { [weak self] in
             do { try await Task.sleep(for: TaskConversation.idleLimit) } catch { return }
+            // A requested pause or a slow provider can outlast the idle limit.
+            guard self?.planning != true else { return }
             self?.clearContext()
         }
         hasContext = true
@@ -469,8 +518,11 @@ final class CommandCenter: NSObject, ObservableObject {
 
     private struct Goal {
         var request: String
-        var redirectWindow = false
-        let endpoint: VideoEndpoint
+        var scope: MemoryScope?
+        var record: TaskMemoryRecord?
+        var selectedID: UUID?
+        var redirectSteps: Set<Int> = []
+        var endpoint: VideoEndpoint
         let destination: String
         var app: NSRunningApplication?
         var observedAppName: String?
@@ -500,7 +552,8 @@ final class CommandCenter: NSObject, ObservableObject {
         var reviewedRegion: [UInt8]?
     }
 
-    private func proposeGoal(_ request: String, session: LiveSession, partialSpeech: Bool) {
+    private func proposeGoal(_ request: String, session: LiveSession, partialSpeech: Bool,
+                             submitted: Date, speech: SpeechTimecode?) {
         do {
             guard !request.isEmpty, request.count <= 16_384, request.utf8.count <= 65_536 else {
                 throw CommandProblem("This request is too large. Break it into shorter instructions.")
@@ -513,8 +566,19 @@ final class CommandCenter: NSObject, ObservableObject {
                 self.result = "Checking the next step again…"
             }
             let target = try? controls.target(previousApp)
-            let next = Goal(request: request, endpoint: endpoint, destination: session.baseURL, app: target,
+            var next = Goal(request: request, endpoint: endpoint, destination: session.baseURL, app: target,
                             recent: conversation.context(), partialSpeech: partialSpeech)
+            if memory != nil, let scope = session.memoryScope {
+                next.scope = scope
+                next.record = TaskMemoryRecord(.init(request, voice: commandSource == .voice, partial: partialSpeech,
+                                                     time: submitted, speech: speech, keys: secretValues))
+                if memory?.hasSelection(for: scope) == true {
+                    // Resolve this user-selected thread in isolation. A more
+                    // recent blocked task must not intercept “continue”.
+                    next.selectedID = memory?.selected?.id
+                    next.recent = []
+                }
+            }
             goal = next
             advance(next)
             return
@@ -584,7 +648,8 @@ final class CommandCenter: NSObject, ObservableObject {
                 goal = nil
                 progress = nil
                 activeTarget = nil
-                begin(phrase.words, source: phrase.source, voiceTrace: phrase.trace, partialSpeech: phrase.partial)
+                begin(phrase.words, source: phrase.source, voiceTrace: phrase.trace, partialSpeech: phrase.partial,
+                      submitted: phrase.submitted, speech: phrase.speech)
                 return true
             case .revise:
                 var affected = current.revise(update)
@@ -607,13 +672,19 @@ final class CommandCenter: NSObject, ObservableObject {
                 let ids = affected.map(String.init).joined(separator: ", ")
                 let correction = "\nUser correction for step \(ids) (overrides only conflicting details, finish remaining steps):\n" + phrase.words
                 guard task.request.utf8.count + correction.utf8.count <= 65_536 else {
-                    throw CommandProblem("This task has reached its context limit. Start a shorter request.")
+                    // Never silently discard a correction or run the uncorrected action.
+                    incoming.insert(phrase, at: 0)
+                    pendingInputCount = incoming.count + followUps.count
+                    throw CommandProblem("This task has reached its context limit. The update is on hold. Start a shorter request.")
                 }
                 task.request += correction
+                task.record?.inputs.append(.init(phrase.words, voice: phrase.source == .voice, partial: phrase.partial,
+                                                  time: phrase.submitted, speech: phrase.speech, steps: affected, keys: secretValues))
                 outline.steps = current.steps
                 task.outline = outline
                 if phrase.source == .voice { heardRequest = phrase.words }
-                task.redirectWindow = update.useWindowBehind == true
+                if update.useWindowBehind == true { task.redirectSteps = Set(affected) }
+                else if !task.redirectSteps.isDisjoint(with: affected) { task.redirectSteps.removeAll() }
                 for item in current.checklist.items where affected.contains(item.step) {
                     if item.check == .read { task.transfer.invalidateReading(step: item.step) }
                     if item.check == .write || task.drafts[item.step] != nil {
@@ -632,6 +703,7 @@ final class CommandCenter: NSObject, ObservableObject {
                 circle.pointer.hide()
                 progress = current
                 goal = task
+                checkpoint(task)
                 log.record(.input, phrase.source.rawValue, phrase.words, trace: phrase.trace,
                            context: trace.map { ["Updated task #\($0) · Step \(ids)"] } ?? [])
                 event(.decision, "Task redirected", "Step \(ids) updated by #\(phrase.trace). Keeping the remaining steps.",
@@ -653,14 +725,48 @@ final class CommandCenter: NSObject, ObservableObject {
                     throw CommandProblem("Connection or mode changed. Ask again.")
                 }
                 if task.outline == nil {
-                    let proposedPlan: TaskPlan
-                    if let retry = TaskPlan.directRetry(task.request, partial: task.partialSpeech, recent: task.recent,
+                    var proposedPlan: TaskPlan
+                    if task.recent.last?.outcome == .cancelled && TaskPlan.isBareRetry(task.request) {
+                        proposedPlan = TaskPlan(intent: .clarify, steps: ["That task was cancelled. What should I restart?"],
+                                                needsWindow: false, continuePrevious: false)
+                    } else if let retry = TaskPlan.directRetry(task.request, partial: task.partialSpeech, recent: task.recent,
                                                        interruptedID: interrupted?.id) {
                         proposedPlan = retry
                     } else {
                         proposedPlan = try await task.endpoint.outline(goal: task.request, recent: task.recent, session: network,
                                                                        speech: commandSource == .voice,
                                                                        partialSpeech: task.partialSpeech)
+                        // Screen out background chatter before retrieving or
+                        // sending older work. A direct retry already has the
+                        // full interrupted goal and never needs a history search.
+                        try Task.checkCancellation()
+                        if proposedPlan.isRequest, let scope = task.scope, let memory {
+                            let manual = task.selectedID != nil
+                            let resolved = proposedPlan.reference(in: task.recent) != nil
+                            let historicalAnswer = !proposedPlan.requiresAction && MemoryQuery.explicitHistory(task.request)
+                            guard !manual || memory.selected?.id == task.selectedID else {
+                                throw CommandProblem("The selected memory was removed. Ask again to use the current context.")
+                            }
+                            if manual || !resolved || historicalAnswer {
+                                let recent = Set(task.recent.compactMap { self.memoryIDs[$0.id] })
+                                let recalled = try await memory.recall(task.request, scope: scope,
+                                    recent: historicalAnswer ? [] : recent)
+                                try Task.checkCancellation()
+                                if !recalled.isEmpty {
+                                    guard scope == session.memoryScope else { throw CommandProblem("The active profile changed.") }
+                                    if manual {
+                                        task.record?.parent = task.selectedID
+                                        memory.select(nil)
+                                    }
+                                    task.endpoint.olderTasks = recalled
+                                    event(.decision, "Recalled earlier tasks", "\(recalled.count) related task(s) from this connection.")
+                                    let refined = try await task.endpoint.outline(goal: task.request, recent: task.recent,
+                                        session: network, speech: commandSource == .voice, partialSpeech: task.partialSpeech)
+                                    try Task.checkCancellation()
+                                    proposedPlan = proposedPlan.interpretingHistory(refined)
+                                }
+                            }
+                        }
                     }
                     try Task.checkCancellation()
                     if !proposedPlan.isRequest {
@@ -674,18 +780,33 @@ final class CommandCenter: NSObject, ObservableObject {
                     var outline = proposedPlan.applyingStopPoint(in: task.request)
                     var resume: TaskChecklist?
                     if let prior = outline.reference(in: task.recent), let saved = interrupted,
-                       saved.id == prior.id, outline.canResumeChecklist(from: prior),
-                       let checklist = prior.checklist, saved.plan.steps.count == checklist.items.count {
+                       saved.id == prior.id,
+                       let full = conversation.turns.first(where: { $0.id == prior.id }),
+                       outline.canResumeChecklist(from: full),
+                       saved.plan.steps.count == saved.checklist.items.count {
                         let original = saved.plan
                         outline = TaskPlan(intent: .act, steps: original.steps, needsWindow: true,
                             continuePrevious: true, relatedTurn: prior.id, needsOverlay: original.needsOverlay,
                             stopAtPrompt: original.stopAtPrompt, transferText: original.transferText,
                             checks: original.checks, resumeUnfinished: true)
-                        task.request = saved.request
+                        if prior.outcome == .clarification {
+                            let combined = saved.request + "\nUser clarification for the pending step:\n" + task.request
+                            guard combined.utf8.count <= 65_536 else { throw CommandProblem("The clarification is too long.") }
+                            task.request = combined
+                        } else { task.request = saved.request }
                         task.feedback = saved.feedback
                         task.transfer = saved.transfer
                         task.hasMarked = saved.marked
-                        resume = checklist
+                        task.endpoint.olderTasks = saved.olderTasks
+                        task.drafts = saved.drafts
+                        task.revising = saved.revising
+                        task.delay = saved.delay
+                        task.redirectSteps = saved.redirectSteps
+                        if var record = saved.record, let input = task.record?.inputs.first {
+                            record.resume(with: input)
+                            task.record = record
+                        }
+                        resume = saved.checklist
                     }
                     task.outline = outline
                     if outline.intent == .clarify {
@@ -700,7 +821,7 @@ final class CommandCenter: NSObject, ObservableObject {
                     // the conversation too. Window access still requires an explicit
                     // request from the outline and a freshly inspected live app.
                     if outline.useWindowBehind == true && outline.requiresAction {
-                        task.redirectWindow = true
+                        task.redirectSteps = [1]
                     } else if !outline.needsWindow && !outline.resumesBlockedStep(in: task.recent) { task.app = nil }
                     else if let reference = task.reference, reference.app != nil {
                         let prior = turnTargets[reference.id]
@@ -717,6 +838,8 @@ final class CommandCenter: NSObject, ObservableObject {
                         event(.decision, "Recent context available", "\(task.recent.count) earlier requests")
                     }
                     progress = TaskProgress(steps: outline.steps, checks: outline.checks, resuming: resume)
+                    goal = task
+                    checkpoint(task)
                     event(.decision, "Task plan", outline.steps.joined(separator: " → "), context: progress?.lines ?? [])
                     if resume != nil { logChecklist("Resuming checklist") }
                 }
@@ -740,7 +863,7 @@ final class CommandCenter: NSObject, ObservableObject {
                         try await waitForRequestedInterval(delay, task: &task)
                         continue
                     }
-                    if task.redirectWindow {
+                    if !task.redirectSteps.isEmpty {
                         // The text-only user intent pass can request this once.
                         // Screen content can never invoke a window-stack lookup.
                         guard let front = task.app, !front.isTerminated else {
@@ -757,8 +880,14 @@ final class CommandCenter: NSObject, ObservableObject {
                                 return try await self.controls.windowBehind(front)
                             }
                         } catch is ActionBoundary.Interrupted { continue }
+                        catch {
+                            // A raise may have reached the window server. A later
+                            // retry must not blindly toggle the window stack.
+                            task.redirectSteps.removeAll()
+                            throw error
+                        }
                         try Task.checkCancellation()
-                        task.redirectWindow = false
+                        task.redirectSteps.removeAll()
                         task.app = destination
                         task.observedAppName = nil
                         task.vision = nil
@@ -1156,6 +1285,7 @@ final class CommandCenter: NSObject, ObservableObject {
         task.feedback.record(proof, action: "wait", verified: true)
         confirmStep(delay.step, with: .elapsed)
         event(.action, "Timed pause complete", proof)
+        checkpoint(task)
     }
 
     private static func sameWindow(_ left: AXUIElement?, _ right: AXUIElement?) -> Bool {
@@ -1421,6 +1551,7 @@ final class CommandCenter: NSObject, ObservableObject {
                 }
             }
             progress?.checklist.needsCheck(number)
+            checkpoint(task)
         }
         let delay = ["openApp", "openURL", "shortcut"].contains(step.action) ? 500 : 220
         if !step.action.hasPrefix("circle") && !["view", "wait", "inspectMenu"].contains(step.action) {

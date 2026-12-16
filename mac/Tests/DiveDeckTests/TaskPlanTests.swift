@@ -106,8 +106,12 @@ final class TaskPlanTests: XCTestCase {
         XCTAssertFalse(question.needsWindow)
         let earlier = TaskTurn(request: "Finish this", reply: "Waiting", app: "Practice Board",
                                actions: [], id: 2, outcome: .blocked, steps: ["Try the next move"], lastMilestone: 1)
-        let resume = TaskPlan(intent: .act, steps: earlier.steps, needsWindow: false, continuePrevious: false)
+        let resume = TaskPlan(intent: .act, steps: earlier.steps, needsWindow: false, continuePrevious: true)
         XCTAssertTrue(resume.resumesBlockedStep(in: [earlier]))
+        let independent = TaskPlan(intent: .act, steps: earlier.steps, needsWindow: true,
+                                   continuePrevious: false, relatedTurn: 0)
+        XCTAssertNil(independent.reference(in: [earlier]))
+        XCTAssertFalse(independent.resumesBlockedStep(in: [earlier]))
         let fresh = TaskPlan(intent: .act, steps: ["Open Calendar"], needsWindow: false, continuePrevious: false)
         XCTAssertFalse(fresh.resumesBlockedStep(in: [earlier]))
         XCTAssertFalse(question.resumesBlockedStep(in: [earlier]))

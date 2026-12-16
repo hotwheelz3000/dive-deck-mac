@@ -20,6 +20,8 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var item: NSStatusItem?
     private var tuningWindow: NSWindow?
     private var logWindow: NSWindow?
+    private var memoryWindow: NSWindow?
+    private let memory = TaskMemory()
     private var subscriptions = Set<AnyCancellable>()
     private var unread = false
     private var hideVoiceError: Task<Void, Never>?
@@ -35,6 +37,13 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
         commands.modelSession = session
+        commands.memory = memory
+        commands.showMemory = { [weak self] in self?.openMemory() }
+        memory.prepare()
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                self?.memory.prepare()
+            }.store(in: &subscriptions)
         // Control Center can hide newly appended items behind a camera cutout,
         // even when isVisible is true. Suggest a spot near the clock on first use.
         // Registered defaults never overwrite a position chosen by the user.
@@ -77,6 +86,14 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.session.clearHUDResult()
                 self?.inputs.speechSettingsChanged()
                 self?.commands.connectionChanged()
+            }.store(in: &subscriptions)
+        Publishers.CombineLatest(session.chatGPT.$signedIn, session.chatGPT.$selected).dropFirst()
+            .sink { [weak self] _ in
+                guard let self, self.session.provider == .chatGPT else { return }
+                self.session.clearHUDResult()
+                self.inputs.speechSettingsChanged()
+                self.commands.connectionChanged()
+                self.session.objectWillChange.send()
             }.store(in: &subscriptions)
         commands.showResult = { [weak self] in
             guard let self, self.tuningWindow?.isVisible != true else { return }
@@ -233,6 +250,26 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         logWindow?.makeKeyAndOrderFront(nil)
     }
 
+    @objc private func openMemory() {
+        popover.performClose(nil)
+        if memoryWindow == nil {
+            let view = TaskMemoryView(memory: memory, commands: commands, session: session) { [weak self] in
+                self?.memoryWindow?.close()
+                self?.openTuning()
+            }.frame(minWidth: 780, minHeight: 520)
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.title = "Dive Deck · Task memory"
+            window.delegate = self
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 940, height: 650))
+            window.center()
+            window.setFrameAutosaveName("DiveDeckTaskMemory")
+            memoryWindow = window
+        }
+        NSApp.activate()
+        memoryWindow?.makeKeyAndOrderFront(nil)
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         if window === tuningWindow {
@@ -240,6 +277,8 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             tuningWindow = nil
         } else if window === logWindow {
             logWindow = nil
+        } else if window === memoryWindow {
+            memoryWindow = nil
         }
     }
 
@@ -253,6 +292,16 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         log.record(.session, "Session stopped")
         unread = false
         refreshIcon()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if commands.busy { commands.cancel(reason: "Dive Deck closed") }
+        guard memory.saving else { return .terminateNow }
+        Task {
+            await memory.flush()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -278,6 +327,7 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settings.target = self
         commandsMenu.addItem(withTitle: "Live tuning…", action: #selector(openTuning), keyEquivalent: "").target = self
         commandsMenu.addItem(withTitle: "Live log…", action: #selector(openLog), keyEquivalent: "l").target = self
+        commandsMenu.addItem(withTitle: "Task memory…", action: #selector(openMemory), keyEquivalent: "y").target = self
         let listen = commandsMenu.addItem(withTitle: "Listen Now", action: #selector(listenNow), keyEquivalent: "l")
         listen.keyEquivalentModifierMask = [.command, .shift]
         listen.target = self
@@ -751,10 +801,9 @@ private struct TaskBar: View {
                 .help("Watch reads local information. Guide points out controls. Act can run tasks with the selected model.")
                 Button(action: inspect) { Label("Mac controls", systemImage: "scope") }
                     .help("Inspect the last active app locally. No screen or labels are sent.")
-                if commands.hasContext {
-                    Button("Forget conversation") { commands.forgetConversation() }
-                        .disabled(commands.busy)
-                        .help("Clear recent turns. The separate Live log stays available.")
+                if let show = commands.showMemory {
+                    Button(action: show) { Label("Memory", systemImage: "clock.arrow.circlepath") }
+                        .help("Find earlier tasks, inspect results or change how long tasks are kept (⌘Y).")
                 }
                 Spacer()
                 if planning && session.provider.supportsSpeech {
@@ -844,6 +893,7 @@ struct PendingInputView: View {
     @ObservedObject var commands: CommandCenter
 
     var body: some View {
+        if let memory = commands.memory { SelectedMemory(memory: memory) }
         if commands.heldInputCount > 0 {
             HStack {
                 Label("\(commands.heldInputCount) waiting for the unfinished task. Say or type “keep going” to retry.",
