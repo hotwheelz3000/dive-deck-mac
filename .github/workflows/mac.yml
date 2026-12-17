@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
-    runs-on: macos-26
-    timeout-minutes: 45
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     permissions:
       contents: write
     env:
