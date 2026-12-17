@@ -53,6 +53,7 @@ For distribution, start with a clean release checkout. Set `DIVE_DECK_SIGN_IDENT
 | Area | Files in `mac/Sources/DiveDeck/` |
 | --- | --- |
 | Menu, keyboard and panels | `App.swift`, `MenuBar.swift`, `CommandShortcut.swift`, `VoicePanel.swift`, `Overlay.swift` |
+| Safety rules, prompts and takeover | `AppPolicy.swift`, `PromptPanel.swift`, `UserTakeover.swift`, `Preferences.swift` |
 | Speech and interruptions | `VoiceSession.swift`, `InputController.swift`, `TaskUpdate.swift`, `ActionBoundary.swift` |
 | Planning, execution and verification | `CommandCenter.swift`, `TaskPlan.swift`, `TaskChecklist.swift`, `DraftRevision.swift`, `RequestedDelay.swift`, `MacStep.swift` |
 | Accessibility, window identity and cursor | `ControlMap.swift`, `HelperAccessibility.swift`, `WindowBehind.swift`, `WindowVision.swift`, `ActionPointer.swift` |

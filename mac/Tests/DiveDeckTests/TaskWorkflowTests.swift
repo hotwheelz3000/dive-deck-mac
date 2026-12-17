@@ -324,7 +324,7 @@ final class TaskWorkflowTests: XCTestCase {
         let prefs = UserDefaults(suiteName: suite)!
         defer { prefs.removePersistentDomain(forName: suite) }
         var cycle = 0
-        let inputs = InputController(voice: voice, commands: center, defaults: prefs) {
+        let inputs = InputController(voice: voice, commands: center, defaults: prefs.allowingPlainSpeech(), mode: .act) {
             cycle = voice.beginSimulatedUtterance()
             voice.meter(0, id: cycle)
         }

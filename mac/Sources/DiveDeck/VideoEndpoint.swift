@@ -421,6 +421,11 @@ struct VideoEndpoint: Sendable {
                 : nil
             var prompt = MacStep.instructions + (allowOverlay ? "" :
                 "\nThere is no overlay request in this task. Do not use circle or circlePoint.")
+            let preferences = CustomInstructions.current
+            guard !containsKey(preferences) else {
+                throw ObservationError("Remove the API key from your custom instructions. Nothing sent.")
+            }
+            prompt += CustomInstructions.prompt(preferences)
             if olderTasks != nil { prompt += "\n" + TaskRecollection.instructions }
             if let checklist, !answerOnly {
                 prompt += """
@@ -735,6 +740,7 @@ struct VideoEndpoint: Sendable {
         guard !containsKey(name), !parts.contains(where: { containsKey($0["text"] as? String ?? "") }) else {
             throw ObservationError("The request contains an API key. Nothing sent.")
         }
+        ModelUsage.shared.record()
         if let planAccess {
             let text = try await planAccess.complete(model: name, instructions: systemPrompt,
                                                      parts: parts.map(ProviderPart.init), session: session)

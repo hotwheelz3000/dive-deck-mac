@@ -94,7 +94,7 @@ final class ReplySpeakerTests: XCTestCase {
         let voice = VoiceSession(log: center.log)
         let output = SilentOutput()
         var cycle = 0
-        let inputs = InputController(voice: voice, commands: center, defaults: prefs, speaker: output) {
+        let inputs = InputController(voice: voice, commands: center, defaults: prefs.allowingPlainSpeech(), mode: .act, speaker: output) {
             cycle = voice.beginSimulatedUtterance()
             voice.meter(0, id: cycle)
         }

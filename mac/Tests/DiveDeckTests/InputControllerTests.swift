@@ -37,7 +37,7 @@ final class InputControllerTests: XCTestCase {
         let session = LiveSession()
         center.modelSession = session
         var cycle = 0
-        let inputs = InputController(voice: voice, commands: center, defaults: preferences()) {
+        let inputs = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act) {
             cycle = voice.beginSimulatedUtterance()
             voice.meter(0, id: cycle)
         }
@@ -71,7 +71,7 @@ final class InputControllerTests: XCTestCase {
         let center = CommandCenter(observeWorkspace: false)
         var cycle = 0
         var starts = 0
-        let inputs = InputController(voice: voice, commands: center, defaults: preferences()) {
+        let inputs = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act) {
             starts += 1
             cycle = voice.beginSimulatedUtterance()
             voice.meter(0, id: cycle)
@@ -109,7 +109,7 @@ final class InputControllerTests: XCTestCase {
         let session = LiveSession()
         center.modelSession = session
         var cycle = 0
-        let inputs = InputController(voice: voice, commands: center, defaults: preferences()) {
+        let inputs = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act) {
             cycle = voice.beginSimulatedUtterance()
         }
         inputs.setMicrophone(true)
@@ -149,7 +149,7 @@ final class InputControllerTests: XCTestCase {
         let session = LiveSession()
         center.modelSession = session
         var starts = 0
-        let inputs = InputController(voice: voice, commands: center, defaults: preferences(), speaker: speaker) {
+        let inputs = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act, speaker: speaker) {
             starts += 1
             let cycle = voice.beginSimulatedUtterance()
             voice.meter(0, id: cycle)
@@ -191,7 +191,7 @@ final class InputControllerTests: XCTestCase {
         center.modelSession = session
         let defaults = preferences()
         var cycle = 0
-        let inputs = InputController(voice: voice, commands: center, defaults: defaults, speaker: speaker) {
+        let inputs = InputController(voice: voice, commands: center, defaults: defaults.allowingPlainSpeech(), mode: .act, speaker: speaker) {
             cycle = voice.beginSimulatedUtterance()
             voice.meter(0, id: cycle)
         }
@@ -231,7 +231,7 @@ final class InputControllerTests: XCTestCase {
         let center = CommandCenter(observeWorkspace: false)
         let session = LiveSession()
         center.modelSession = session
-        let inputs = InputController(voice: voice, commands: center, defaults: preferences(), speaker: speaker) {
+        let inputs = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act, speaker: speaker) {
             let cycle = voice.beginSimulatedUtterance()
             voice.meter(0, id: cycle)
         }
@@ -258,7 +258,7 @@ final class InputControllerTests: XCTestCase {
         let session = LiveSession()
         center.modelSession = session
         var cycle = 0
-        let inputs = InputController(voice: voice, commands: center, defaults: preferences()) {
+        let inputs = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act) {
             cycle = voice.beginSimulatedUtterance()
             voice.meter(0, id: cycle)
         }
@@ -291,7 +291,7 @@ final class InputControllerTests: XCTestCase {
         let commands = CommandCenter(observeWorkspace: false)
         commands.modelSession = session
         let voice = VoiceSession()
-        let inputs = InputController(voice: voice, commands: commands, defaults: preferences()) {
+        let inputs = InputController(voice: voice, commands: commands, defaults: preferences().allowingPlainSpeech(), mode: .act) {
             let id = voice.beginSimulatedUtterance()
             voice.meter(0, id: id)
         }
@@ -317,17 +317,19 @@ final class InputControllerTests: XCTestCase {
         XCTAssertTrue(commands.modelTasksEnabled && voice.modelVoice)
     }
 
-    func testLaunchDefaultsAndModePersistIndependentlyOfSession() async {
+    func testEveryLaunchStartsInGuideWithTheMicrophoneOff() async {
         let settings = preferences()
         let voice = VoiceSession()
         let commands = CommandCenter(observeWorkspace: false)
         let inputs = InputController(voice: voice, commands: commands, defaults: settings, listen: {})
         XCTAssertTrue(inputs.screenAtLaunch)
-        XCTAssertTrue(inputs.microphoneAtLaunch)
-        XCTAssertEqual(commands.mode, .act)
-        XCTAssertEqual(voice.modeName, "Act")
+        XCTAssertFalse(inputs.microphoneAtLaunch)
+        XCTAssertTrue(inputs.requireWakePhrase)
+        XCTAssertEqual(commands.mode, .guide)
+        XCTAssertEqual(voice.modeName, "Guide")
         inputs.screenAtLaunch = false
-        commands.mode = .watch
+        inputs.microphoneAtLaunch = true
+        commands.mode = .act
         let session = LiveSession()
         inputs.start(session)
         XCTAssertEqual(session.state, .idle)
@@ -336,7 +338,7 @@ final class InputControllerTests: XCTestCase {
         inputs.setMicrophone(false)
         let next = CommandCenter(observeWorkspace: false)
         let restored = InputController(voice: VoiceSession(), commands: next, defaults: settings)
-        XCTAssertEqual(next.mode, .watch)
+        XCTAssertEqual(next.mode, .guide, "Act must be chosen again after a restart")
         XCTAssertFalse(restored.screenAtLaunch)
         XCTAssertTrue(restored.microphoneAtLaunch)
         restored.microphoneAtLaunch = false
@@ -350,7 +352,7 @@ final class InputControllerTests: XCTestCase {
     func testStartingVoiceRespectsManualScreenPauseAndNeverEnablesSharing() {
         let voice = VoiceSession()
         let inputs = InputController(voice: voice, commands: CommandCenter(observeWorkspace: false),
-                                     defaults: preferences(), listen: {})
+                                     defaults: preferences().allowingPlainSpeech(), mode: .act, listen: {})
         let screen = LiveSession()
         inputs.screenAtLaunch = false
         inputs.microphoneAtLaunch = false
@@ -399,7 +401,7 @@ final class InputControllerTests: XCTestCase {
         var opens = 0
         let commands = CommandCenter(observeWorkspace: false, wallpaper: wallpaper { opens += 1 }, log: log)
         var cycle = 0
-        let inputs = InputController(voice: voice, commands: commands, defaults: preferences()) {
+        let inputs = InputController(voice: voice, commands: commands, defaults: preferences().allowingPlainSpeech(), mode: .act) {
             cycle = voice.beginSimulatedUtterance()
         }
         inputs.setMicrophone(true)
@@ -439,7 +441,7 @@ final class InputControllerTests: XCTestCase {
         let voice = VoiceSession()
         let commands = CommandCenter(observeWorkspace: false)
         var cycle = 0
-        let inputs = InputController(voice: voice, commands: commands, defaults: preferences()) {
+        let inputs = InputController(voice: voice, commands: commands, defaults: preferences().allowingPlainSpeech(), mode: .act) {
             cycle = voice.beginSimulatedUtterance()
         }
         inputs.setMicrophone(true)
@@ -519,7 +521,7 @@ final class InputControllerTests: XCTestCase {
         let voice = VoiceSession(log: log)
         let commands = CommandCenter(observeWorkspace: false, log: log)
         var cycle = 0
-        let inputs = InputController(voice: voice, commands: commands, defaults: preferences()) {
+        let inputs = InputController(voice: voice, commands: commands, defaults: preferences().allowingPlainSpeech(), mode: .act) {
             cycle = voice.beginSimulatedUtterance()
         }
         inputs.setMicrophone(true)
@@ -565,7 +567,7 @@ extension InputControllerTests {
         let session = LiveSession()
         let center = CommandCenter(observeWorkspace: false, log: log)
         center.modelSession = session
-        let input = InputController(voice: voice, commands: center, defaults: preferences(), listen: {})
+        let input = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act, listen: {})
         input.setMicrophone(true)
         defer { input.setMicrophone(false) }
         for request in ["Open calc", "Find a map of Paris and then check how far it is to Lyon",
@@ -590,7 +592,7 @@ extension InputControllerTests {
         let center = CommandCenter(observeWorkspace: false)
         center.modelSession = session
         var cycle = 0
-        let input = InputController(voice: voice, commands: center, defaults: preferences()) {
+        let input = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act) {
             cycle = voice.beginSimulatedUtterance()
         }
         input.setMicrophone(true)
@@ -621,7 +623,7 @@ extension InputControllerTests {
         let session = LiveSession()
         let center = CommandCenter(observeWorkspace: false)
         center.modelSession = session
-        let input = InputController(voice: voice, commands: center, defaults: preferences(), listen: {})
+        let input = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act, listen: {})
         input.setMicrophone(true)
         defer { input.setMicrophone(false) }
         center.draft = "Existing typed work"
@@ -637,7 +639,7 @@ extension InputControllerTests {
     func testListeningPanelGrowsWithoutLosingTextAndCapsItsHeight() {
         let voice = VoiceSession()
         let center = CommandCenter(observeWorkspace: false)
-        let inputs = InputController(voice: voice, commands: center, defaults: preferences(), listen: {})
+        let inputs = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act, listen: {})
         let screen = NSRect(x: 0, y: 0, width: 1496, height: 930)
         func size() -> CGSize { VoicePanel.size(for: voice, inputs: inputs, in: screen) }
         inputs.setMicrophone(true)
@@ -668,7 +670,7 @@ extension InputControllerTests {
         let session = LiveSession()
         let center = CommandCenter(observeWorkspace: false, log: log)
         center.modelSession = session
-        let input = InputController(voice: voice, commands: center, defaults: preferences(), listen: {})
+        let input = InputController(voice: voice, commands: center, defaults: preferences().allowingPlainSpeech(), mode: .act, listen: {})
         input.setMicrophone(true)
         defer { input.setMicrophone(false) }
         let error = NSError(domain: "kAFAssistantErrorDomain", code: 1110)

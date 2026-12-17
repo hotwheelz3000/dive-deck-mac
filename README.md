@@ -1,8 +1,8 @@
-# Dive Deck for Mac
+# Dive Deck (safer fork) for Mac
 
 Dive Deck is an independent, open-source Mac assistant inspired by [OpenAI’s Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac). Give it a task by voice or text, watch it work across apps and correct a step as it goes. You choose the model, including one running on your Mac.
 
-**[Download Dive Deck 0.2.0 for Mac (.dmg)](https://github.com/techman44/dive-deck-mac/releases/download/v0.2.0/DiveDeck-0.2.0-universal.dmg)** · macOS 14+ · Apple silicon and Intel · [Release notes and checksum](https://github.com/techman44/dive-deck-mac/releases/tag/v0.2.0)
+**[Download this fork’s builds](https://github.com/hotwheelz3000/dive-deck-mac/releases)** · macOS 14+ · Apple silicon and Intel · Not notarized · [Original project](https://github.com/techman44/dive-deck-mac)
 
 [![macOS checks](https://github.com/techman44/dive-deck-mac/actions/workflows/mac.yml/badge.svg)](https://github.com/techman44/dive-deck-mac/actions/workflows/mac.yml)
 [![License MIT](https://img.shields.io/badge/license-MIT-64e6ba.svg)](LICENSE)
@@ -17,13 +17,13 @@ The recording uses two sample Mac apps included in this repo. The weather values
 
 ## Install and set up
 
-Open the [disk image](https://github.com/techman44/dive-deck-mac/releases/download/v0.2.0/DiveDeck-0.2.0-universal.dmg), drag **Dive Deck** into **Applications**, eject the disk image and open the app from Applications. The download is signed and notarized. You’ll need access to a model for AI tasks.
+Download the zip from [Releases](https://github.com/hotwheelz3000/dive-deck-mac/releases), unzip it and drag **Dive Deck** into **Applications**. This fork isn’t notarized, so the first launch is blocked until you choose **Open Anyway** in System Settings → Privacy & Security. You’ll need access to a model for AI tasks.
 
 1. Click the mint double chevrons in the menu bar and open **Live tuning**. Choose a **Task model** and configure [your provider](mac/README.md#choose-a-task-model).
 2. Enable **Accessibility** for Dive Deck to read and operate Mac controls. Allow **Screen Recording** for visual tasks. Microphone and Speech Recognition are needed for voice input.
-3. Choose **Act** beside **Mac tasks** in Live tuning and leave **Use model** on. Check that the button reads **Run task**. Press **Control–Space** to type, or speak while the microphone is on. No wake phrase is required.
+3. Choose **Act** beside **Mac tasks** in Live tuning and leave **Use model** on. Check that the button reads **Run task**. Press **Control–Space** to type, or turn on the microphone and start with “Hey Dive Deck”.
 
-**Stay nearby while Act is enabled.** Actions run automatically. Speech from another person or a speaker can start a task. Screen preview and the microphone start with permission by default. The menu’s gear changes those defaults. Repeated video sharing and spoken replies start off. An individual task can still send a window image and visible text to your chosen model. [Review the data flows](SECURITY.md) before using real accounts or documents.
+**Stay nearby while Act is enabled.** Every launch starts in Guide with the microphone off. In Act, Dive Deck asks before it presses anything labeled delete, send, pay or similar, before Return outside a search, and before clicking something it can’t read. It won’t open or control terminals, script tools, System Settings or password managers. [See the limits](SECURITY.md#built-in-limits). Screen preview starts with permission by default. Repeated video sharing and spoken replies start off. An individual task can still send a window image and visible text to your chosen model. [Review the data flows](SECURITY.md) before using real accounts or documents.
 
 <details>
 <summary>Build from source or try the sample apps</summary>
@@ -31,7 +31,7 @@ Open the [disk image](https://github.com/techman44/dive-deck-mac/releases/downlo
 Use a current Swift toolchain from Xcode or Command Line Tools. Development and testing take place on Apple silicon.
 
 ```sh
-git clone https://github.com/techman44/dive-deck-mac.git
+git clone https://github.com/hotwheelz3000/dive-deck-mac.git
 cd dive-deck-mac
 "./mac/Launch Dive Deck.command"
 ```
@@ -51,6 +51,9 @@ Already installed the DMG? Skip the launch command. Run `./mac/demo.sh` from thi
 - **Task checklist** shows what has been verified and what still needs work. Click the step in the floating panel or the checklist in Live tuning. A button press by itself proves only that input was sent.
 - **Timed pauses** let you ask for a delay between steps. Try “Write the note, wait six seconds, then circle the temperature.” The Mac measures the wait and stays ready for corrections.
 - **Keep talking** or press **Control–Space** while Dive Deck works. Change one step, such as “Use the other window instead”, or add a follow-up, such as “Then write a summary”. Dive Deck keeps the rest of the checklist. If you change the wording just after it types, it can revise its own unchanged draft during that task. It cannot recall a submission or undo a click.
+- **Take over** by moving the mouse or typing in another app. The task pauses and stays paused until you click Continue or say “Hey Dive Deck, continue”. **Esc twice** within a second stops it.
+- **⌘D** switches between voice and typing while Dive Deck is active.
+- **Preferences** in the menu’s gear holds custom instructions, action speed and how many model calls can run before Dive Deck checks with you.
 - **Action pointer** moves to a control before an interaction and pulses on dispatch. The gear menu can turn it off. When the target changes during pointer travel, Dive Deck checks the new state before acting.
 - **Live log → Transcript** shows numbered phrases with start and end times. Click a trace number to see what Dive Deck did with those words. Click any event for its details.
 - **Mute** stops listening while work continues. Say “stop” or click **Cancel task** to cancel the current task and queued requests. **Stop all** ends the session.

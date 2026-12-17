@@ -37,6 +37,8 @@ struct DesktopControls {
     var perform: @MainActor (ControlMap, MacStep, CircleOverlay, WindowVision?, [UInt8]?) async throws -> Void = {
         try await $0.execute($1, circle: $2, vision: $3, reviewedRegion: $4)
     }
+    /// Refuses unless a person can be asked.
+    var confirm: @MainActor (UserPrompt) async -> Bool = { _ in false }
 
     static let system = Self(
         target: targetApp,
@@ -53,7 +55,8 @@ struct DesktopControls {
             try await CommandCenter.restoreTextTarget(app.processIdentifier) { app.activate(options: []) }
         },
         press: { try $0.performPress() },
-        fill: { try await DesktopAccessibility.fill($0, with: $1) }
+        fill: { try await DesktopAccessibility.fill($0, with: $1) },
+        confirm: { await PromptPanel.shared.ask($0) }
     )
 
     // Clicking the popover can make Dive Deck frontmost. Never inspect Dive Deck itself.
@@ -169,6 +172,7 @@ final class CommandCenter: NSObject, ObservableObject {
     private var conversation = TaskConversation()
     var memory: TaskMemory?
     var showMemory: (() -> Void)?
+    var showPreferences: (() -> Void)?
     private var memoryIDs = [Int: UUID]()
     private var conversationIDs = Set<UUID>()
     // One interrupted task may retain bounded observations in RAM for an
@@ -194,6 +198,96 @@ final class CommandCenter: NSObject, ObservableObject {
     private var goal: Goal?
     var showResult: (() -> Void)?
     var planning: Bool { goal != nil && busy }
+
+    // A pause holds every input until the user continues. It never expires.
+    @Published private(set) var paused: String?
+    private var pausePrompt: Task<Void, Never>?
+    private var awaitingAnswer = false
+    private var takeoverAllowed = ContinuousClock.now
+    private var approvedCalls = ModelUsage.shared.count
+    var acceptsTakeover: Bool {
+        planning && paused == nil && !awaitingAnswer && ContinuousClock.now >= takeoverAllowed
+    }
+    var overUsageLimit: Bool {
+        let limit = ModelUsage.limit
+        return limit > 0 && ModelUsage.shared.count - approvedCalls >= limit
+    }
+
+    /// Turning descriptions back on starts a new allowance. A running task
+    /// still has to ask for itself.
+    func descriptionsReachedLimit() {
+        if !planning { approvedCalls = ModelUsage.shared.count }
+    }
+
+    func userTookOver() {
+        guard acceptsTakeover else { return }
+        pause(UserPrompt(title: "Paused", detail: "You used the mouse or keyboard, so Dive Deck stopped acting. Continue when you’re ready.",
+                         accept: "Continue", decline: "Stop task", timeout: nil))
+    }
+
+    private func pauseForUsage() {
+        let calls = ModelUsage.shared.count - approvedCalls
+        pause(UserPrompt(title: "Keep going?", detail: "Dive Deck has made \(calls) model calls since you last agreed. More calls may cost money.",
+                         accept: "Continue", decline: "Stop task", timeout: nil))
+    }
+
+    private func pause(_ prompt: UserPrompt) {
+        guard planning, paused == nil else { return }
+        paused = prompt.title
+        result = "Paused. Click Continue, type “continue”, or say “Hey Dive Deck, continue”."
+        event(.decision, "Task paused", prompt.detail)
+        pausePrompt = Task { [weak self] in
+            guard let self else { return }
+            let proceed = await self.controls.confirm(prompt)
+            guard !Task.isCancelled, self.paused != nil else { return }
+            if proceed { self.resume() } else { self.cancel(reason: "Stopped while paused") }
+        }
+    }
+
+    func resume() {
+        guard paused != nil else { return }
+        if overUsageLimit { approvedCalls = ModelUsage.shared.count }
+        clearPause()
+        takeoverAllowed = .now + .seconds(1)
+        result = "Continuing…"
+        event(.decision, "Task resumed")
+    }
+
+    private func clearPause() {
+        paused = nil
+        pausePrompt?.cancel()
+        pausePrompt = nil
+    }
+
+    static func isResume(_ text: String) -> Bool {
+        let words = text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
+        return ["continue", "resume", "go on", "keep going"].contains(words)
+    }
+
+    /// Shows one action and waits for a click. A refusal ends the task.
+    private func requireApproval(_ detail: String) async throws {
+        event(.decision, "Asking before this action", detail)
+        awaitingAnswer = true
+        let approved = await controls.confirm(UserPrompt(title: "Allow this action?", detail: detail))
+        awaitingAnswer = false
+        takeoverAllowed = .now + .seconds(1)
+        try Task.checkCancellation()
+        guard approved else { throw CommandProblem("Not approved, so nothing was sent. " + detail) }
+        event(.decision, "Approved by you", detail)
+    }
+
+    private func checkRisk(_ proposal: Proposal, task: Goal) async throws {
+        let afterSearch = task.lastFillWasSearch && task.feedback.lastAction?.action == "fill"
+        let marker = proposal.step.action == "clickPoint" ? (try? task.vision?.marker(proposal.step)) : nil
+        let verdict = ActionRisk.review(proposal.step, nodes: proposal.map.nodes.map { ($0.info, $0.frame) },
+                                        app: proposal.map.name, point: marker.map { CGPoint(x: $0.midX, y: $0.midY) },
+                                        afterSearch: afterSearch)
+        switch verdict {
+        case .allow: return
+        case .refuse(let reason): throw CommandProblem(reason)
+        case .ask(let detail): try await requireApproval(detail)
+        }
+    }
 
     private var previousApp: NSRunningApplication?
     private var activeTarget: pid_t?
@@ -258,6 +352,8 @@ final class CommandCenter: NSObject, ObservableObject {
     }
 
     private func resetCommand(_ reason: String, replacing: Bool) {
+        clearPause()
+        awaitingAnswer = false
         if busy { event(.decision, "Command cancelled", reason) }
         if busy, let goal, goal.outline?.isRequest == true {
             rememberTurn(goal, reply: reason, outcome: .cancelled)
@@ -293,6 +389,11 @@ final class CommandCenter: NSObject, ObservableObject {
 
     func submit(_ text: String, source: Source = .typed, voiceTrace: Int? = nil, partialSpeech: Bool = false,
                 speech: SpeechTimecode? = nil) {
+        if paused != nil, Self.isResume(text) {
+            setEditingUpdate(false)
+            resume()
+            return
+        }
         if held != nil, Self.isStop(text) {
             cancel(reason: "Stopped while waiting")
             return
@@ -393,6 +494,7 @@ final class CommandCenter: NSObject, ObservableObject {
     private func finish() {
         operation = nil
         if goal == nil {
+            clearPause()
             activeTarget = nil
             if !followUps.isEmpty || !incoming.isEmpty {
                 let next = !followUps.isEmpty ? followUps.removeFirst() : incoming.removeFirst()
@@ -513,6 +615,7 @@ final class CommandCenter: NSObject, ObservableObject {
     func inspectActiveApp() async throws -> ControlMap {
         guard controls.trusted(true) else { throw CommandProblem("Enable Accessibility for Dive Deck in System Settings.") }
         let target = try controls.target(previousApp)
+        if let reason = AppPolicy.reason(for: target) { throw CommandProblem(reason) }
         return try await ControlMap.inspect(pid: target.processIdentifier, name: target.localizedName ?? "App")
     }
 
@@ -565,7 +668,9 @@ final class CommandCenter: NSObject, ObservableObject {
                 self.event(.decision, "Requesting a corrected step", reason)
                 self.result = "Checking the next step again…"
             }
-            let target = try? controls.target(previousApp)
+            var target = try? controls.target(previousApp)
+            if AppPolicy.reason(for: target) != nil { target = nil }
+            takeoverAllowed = .now + .seconds(1)
             var next = Goal(request: request, endpoint: endpoint, destination: session.baseURL, app: target,
                             recent: conversation.context(), partialSpeech: partialSpeech)
             if memory != nil, let scope = session.memoryScope {
@@ -589,12 +694,13 @@ final class CommandCenter: NSObject, ObservableObject {
         finish()
     }
 
-    private var inputPending: Bool { editingUpdate || !incoming.isEmpty || speechInProgress() }
+    private var updatePending: Bool { editingUpdate || !incoming.isEmpty || speechInProgress() }
+    private var inputPending: Bool { paused != nil || updatePending }
 
     /// Called only at action boundaries. Never cancel an in-flight write and
     /// assume it failed. Discard unused proposals, then inspect a fresh window.
     private func handleUpdates(during task: inout Goal, network: URLSession) async throws -> Bool {
-        while inputPending {
+        while updatePending {
             try Task.checkCancellation()
             guard let phrase = incoming.first else {
                 let message = editingUpdate ? "Paused while you type. Return to update, Esc to continue." : "Listening to your update…"
@@ -849,6 +955,11 @@ final class CommandCenter: NSObject, ObservableObject {
                 var previousDialog: TaskDialog?
                 while true {
                     try Task.checkCancellation()
+                    if paused == nil && overUsageLimit { pauseForUsage() }
+                    if paused != nil {
+                        try await Task.sleep(for: .milliseconds(100))
+                        continue
+                    }
                     if inputPending {
                         if try await handleUpdates(during: &task, network: network) { return }
                         guidance = ""
@@ -1362,6 +1473,7 @@ final class CommandCenter: NSObject, ObservableObject {
 
     private func observe(_ app: NSRunningApplication?, expandedMenu: String?) async throws -> ControlMap {
         guard let app else { return ControlMap(pid: 0, name: "Mac desktop", window: nil, nodes: [], limited: true) }
+        if let reason = AppPolicy.reason(for: app) { throw CommandProblem(reason) }
         guard controls.trusted(true) else { throw CommandProblem("Enable Dive Deck in Privacy & Security → Accessibility.") }
         return try await controls.inspect(app, expandedMenu)
     }
@@ -1384,6 +1496,9 @@ final class CommandCenter: NSObject, ObservableObject {
     private func dispatch(_ proposal: Proposal, task: inout Goal) async throws {
         let step = proposal.step
         let description = step.describe(proposal.map)
+        try await checkRisk(proposal, task: task)
+        try ActionBoundary.check()
+        let speed = ActionSpeed.current
         circle.hide()
         closeMenu?()
         event(.decision, "Running step", description)
@@ -1430,6 +1545,7 @@ final class CommandCenter: NSObject, ObservableObject {
             guard let original = task.app, !original.isTerminated, original.processIdentifier == proposal.map.pid else {
                 throw CommandProblem("The original target closed. Nothing sent.")
             }
+            if speed == .deliberate { try await Task.sleep(for: .milliseconds(500)) }
             try await controls.focus(original)
             try ActionBoundary.check()
             if step.action == "view" {
@@ -1555,7 +1671,7 @@ final class CommandCenter: NSObject, ObservableObject {
         }
         let delay = ["openApp", "openURL", "shortcut"].contains(step.action) ? 500 : 220
         if !step.action.hasPrefix("circle") && !["view", "wait", "inspectMenu"].contains(step.action) {
-            try await Task.sleep(for: .milliseconds(delay))
+            try await Task.sleep(for: .milliseconds(Int(Double(delay) * speed.scale)))
         }
     }
 
@@ -1656,6 +1772,7 @@ final class CommandCenter: NSObject, ObservableObject {
     private func inspect(_ label: String?, action: DesktopIntent? = nil) async throws -> String {
         event(.action, "Checking the active app", label ?? "Active window")
         let app = try controls.target(previousApp)
+        if let reason = AppPolicy.reason(for: app) { throw CommandProblem(reason) }
         let pid = app.processIdentifier
         let name = app.localizedName ?? "the active app"
         if !controls.trusted(mode != .watch) {
@@ -1684,6 +1801,9 @@ final class CommandCenter: NSObject, ObservableObject {
         if typing && !match.canFill { return "Choose an empty, editable, non-password field." }
         if !typing && !match.canPress { return "This isn’t an enabled, pressable button." }
         closeMenu?()
+        if !typing, ActionRisk.isRisky(match.label) {
+            try await requireApproval("Press \(location).")
+        }
         if typing { try await controls.restore(app) }
         try Task.checkCancellation()
         let fresh = try await controls.find(pid, label, typing)
@@ -1766,6 +1886,7 @@ final class CommandCenter: NSObject, ObservableObject {
     }
 
     fileprivate static func openApp(_ name: String, runningOnly: Bool) async throws -> (app: NSRunningApplication, message: String) {
+        if let reason = AppPolicy.reason(name: name) { throw CommandProblem(reason) }
         let workspace = NSWorkspace.shared
         let running = workspace.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated &&
@@ -1773,11 +1894,15 @@ final class CommandCenter: NSObject, ObservableObject {
         }
         guard running.count < 2 else { throw CommandProblem("More than one running app matches “\(name)”.") }
         if let app = running.first {
+            if let reason = AppPolicy.reason(for: app) { throw CommandProblem(reason) }
             try await Self.focus(app)
             return (app, "Activated \(name).")
         }
         guard !runningOnly else { throw CommandProblem("“\(name)” isn’t running. Try “Open \(name)”.") }
         let url = try await Self.installedApp(name)
+        if let reason = AppPolicy.reason(name: name, bundle: Bundle(url: url)?.bundleIdentifier ?? "") {
+            throw CommandProblem(reason)
+        }
         try Task.checkCancellation()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true

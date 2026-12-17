@@ -149,7 +149,7 @@ final class TaskUpdateTests: XCTestCase {
         let suite = "DiveDeckTests." + UUID().uuidString
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let controller = InputController(voice: voice, commands: center,
-            defaults: try XCTUnwrap(UserDefaults(suiteName: suite)), listen: {})
+            defaults: try XCTUnwrap(UserDefaults(suiteName: suite)).allowingPlainSpeech(), mode: .act, listen: {})
         controller.setMicrophone(true)
         defer { controller.setMicrophone(false) }
         for stop in [{ center.cancel() }, { center.connectionChanged() }, { center.forgetConversation() }] {

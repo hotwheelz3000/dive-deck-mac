@@ -31,7 +31,7 @@ final class MacStepTests: XCTestCase {
         let suite = "DiveDeckTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let inputs = InputController(voice: voice, commands: commands, defaults: defaults, listen: {})
+        let inputs = InputController(voice: voice, commands: commands, defaults: defaults.allowingPlainSpeech(), mode: .act, listen: {})
         inputs.setMicrophone(true)
         XCTAssertTrue(voice.modelVoice)
         voice.onCommand?("Locate a writing app")

@@ -1,7 +1,7 @@
 name: macOS
 on:
   push:
-    branches: [main]
+    branches: [main, safe-mode-skydive]
   pull_request:
 permissions:
   contents: read
@@ -11,7 +11,12 @@ concurrency:
 jobs:
   check:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      # Include Intel Macs.
+      DIVE_DECK_UNIVERSAL: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,3 +27,21 @@ jobs:
         run: ./mac/demo.sh --build-only
       - name: Test and package the Mac app
         run: ./mac/validate.sh
+      - name: Show compile and test errors
+        if: failure()
+        run: |
+          grep -E "error:|failed -|Executed [0-9]+ tests" mac/.build/validation.log | sort -u | head -40 |
+            while IFS= read -r line; do echo "::error::${line//%/%25}"; done || true
+      - name: Publish the test build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/safe-mode-skydive'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(plutil -extract CFBundleShortVersionString raw -o - mac/Info.plist)"
+          tag="v$version-safe.$GITHUB_RUN_NUMBER"
+          file="DiveDeck-$version-safe-universal.zip"
+          cp mac/.build/DiveDeck.zip "$file"
+          shasum -a 256 "$file" > SHA256SUMS.txt
+          gh release create "$tag" "$file" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "Dive Deck $version safe build $GITHUB_RUN_NUMBER" \
+            --notes "Intel and Apple silicon. Not notarized. Based on techman44/dive-deck-mac with added safety limits."

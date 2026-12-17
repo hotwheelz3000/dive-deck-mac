@@ -24,6 +24,9 @@ final class InputController: ObservableObject {
     @Published var microphoneAtLaunch: Bool {
         didSet { defaults.set(microphoneAtLaunch, forKey: "microphoneAtLaunch") }
     }
+    @Published var requireWakePhrase: Bool {
+        didSet { defaults.set(requireWakePhrase, forKey: "requireWakePhrase") }
+    }
     @Published private(set) var microphone = false
     @Published var speakReplies: Bool {
         didSet {
@@ -56,7 +59,7 @@ final class InputController: ObservableObject {
     var beforeCommand: (() -> Void)?
 
     init(voice: VoiceSession, commands: CommandCenter, defaults: UserDefaults = .standard,
-         speaker: (any ReplySpeaker)? = nil,
+         mode: CommandCenter.Mode = .guide, speaker: (any ReplySpeaker)? = nil,
          listen: (() -> Void)? = nil) {
         self.voice = voice
         self.commands = commands
@@ -64,21 +67,24 @@ final class InputController: ObservableObject {
         self.listen = listen ?? { voice.start() }
         speakReplies = defaults.bool(forKey: "speakReplies")
         screenAtLaunch = defaults.object(forKey: "screenAtLaunch") as? Bool ?? true
-        microphoneAtLaunch = defaults.object(forKey: "microphoneAtLaunch") as? Bool ?? true
+        microphoneAtLaunch = defaults.object(forKey: "microphoneAtLaunch") as? Bool ?? false
+        requireWakePhrase = defaults.object(forKey: "requireWakePhrase") as? Bool ?? true
         self.speaker = speaker ?? OpenAICompatibleSpeaker()
         speechModel = defaults.string(forKey: "speechModel") ?? OpenAICompatibleSpeaker.defaultModel
         speechVoice = defaults.string(forKey: "speechVoice") ?? OpenAICompatibleSpeaker.defaultVoice
-        commands.mode = defaults.string(forKey: "commandMode").flatMap(CommandCenter.Mode.init(rawValue:)) ?? .act
+        // Every launch starts in Guide. Acting is a choice for this session only.
+        commands.mode = mode
         commands.$mode.sink { [weak self] mode in
             guard let self else { return }
-            self.defaults.set(mode.rawValue, forKey: "commandMode")
             self.voice.modeName = mode.rawValue
             self.pause()
             self.schedule()
         }.store(in: &subscriptions)
         commands.wantsSpokenReply = { [weak self] in self?.speakReplies == true && self?.commands.modelSession?.provider.supportsSpeech == true }
-        commands.speechInProgress = { [weak voice] in
+        commands.speechInProgress = { [weak self, weak voice] in
             guard let voice else { return false }
+            // Background talk must not hold up a running task.
+            if self?.requireWakePhrase == true, !Self.mayBeDirected(voice.transcript) { return false }
             return voice.hasPendingSpeech
         }
         commands.onInputBoundary = { [weak self] in
@@ -126,7 +132,7 @@ final class InputController: ObservableObject {
         }.store(in: &subscriptions)
         voice.onIncomplete = { [weak self] text in
             guard let self, self.canListen, self.voice.modelVoice else { return }
-            guard let request = Self.directedRequest(text) else { return }
+            guard let request = self.request(in: text) else { return }
             guard self.commands.draft.isEmpty else {
                 self.voice.showResponse("Speech was incomplete. Try again. Your typed draft is unchanged.")
                 return
@@ -138,7 +144,7 @@ final class InputController: ObservableObject {
         voice.onCommand = { [weak self] text in
             guard let self, self.canListen else { return }
             defer { self.schedule(after: .zero) }
-            guard let request = Self.directedRequest(text) else { return }
+            guard let request = self.request(in: text) else { return }
             if self.commands.busy {
                 let words = request.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
                 // Emergency stops do not wait for the model or more speech.
@@ -175,6 +181,23 @@ final class InputController: ObservableObject {
                 if self.microphone && !text.isEmpty && self.speakReplies && self.voice.modelVoice { self.speak(text) }
             }
         }
+    }
+
+    /// “Stop” never needs the wake phrase.
+    private func request(in text: String) -> String? {
+        if let plain = Self.directedRequest(text), CommandCenter.isStop(plain) { return plain }
+        guard requireWakePhrase, !Self.hasWakePhrase(text) else { return Self.directedRequest(text) }
+        commands.log.record(.decision, "Speech ignored", "It didn’t start with “Hey Dive Deck”.", trace: voice.trace)
+        return nil
+    }
+
+    static func hasWakePhrase(_ text: String) -> Bool {
+        text.range(of: #"(?i)^\s*(?:hey|hay)[\s,]+dive\s*deck\b"#, options: .regularExpression) != nil
+    }
+
+    /// A few words may still turn into the wake phrase or “stop”.
+    static func mayBeDirected(_ partial: String) -> Bool {
+        partial.split(whereSeparator: \.isWhitespace).count < 3 || hasWakePhrase(partial)
     }
 
     static func directedRequest(_ text: String) -> String? {
@@ -224,7 +247,7 @@ final class InputController: ObservableObject {
         clearTypingPause()
         cancelResume()
         commands.log.record(.session, enabled ? "Voice mode enabled" : "Microphone muted",
-                            enabled ? "Listening in all apps. No wake phrase required." :
+                            enabled ? (requireWakePhrase ? "Listening in all apps for “Hey Dive Deck”." : "Listening in all apps. No wake phrase required.") :
                             (commands.busy ? "The current task continues. Use Cancel task to stop it." : ""))
         if enabled {
             if canListen && !voice.isActive { listen() }
@@ -270,7 +293,8 @@ final class InputController: ObservableObject {
             if !voice.response.isEmpty && commands.result.isEmpty { return voice.response }
             let input = voice.inputName.map { $0 + " · " } ?? ""
             if let hint = commands.localTaskHint { return input + hint }
-            return input + "Say your request, then pause for about two seconds. No wake phrase needed."
+            return input + (requireWakePhrase ? "Say “Hey Dive Deck” and your request, then pause for about two seconds."
+                : "Say your request, then pause for about two seconds. No wake phrase needed.")
         }
     }
 

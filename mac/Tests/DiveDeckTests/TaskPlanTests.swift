@@ -242,7 +242,7 @@ final class TaskPlanTests: XCTestCase {
         let suite = UUID().uuidString
         let prefs = UserDefaults(suiteName: suite)!
         defer { prefs.removePersistentDomain(forName: suite) }
-        let inputs = InputController(voice: voice, commands: center, defaults: prefs, listen: {})
+        let inputs = InputController(voice: voice, commands: center, defaults: prefs.allowingPlainSpeech(), mode: .act, listen: {})
         inputs.setMicrophone(true)
         center.submit("Open a calculator")
         XCTAssertTrue(center.busy)
@@ -432,7 +432,7 @@ extension TaskPlanTests {
         center.modelSession = session
         let voice = VoiceSession(log: center.log)
         var cycle = 0
-        let inputs = InputController(voice: voice, commands: center, defaults: prefs) {
+        let inputs = InputController(voice: voice, commands: center, defaults: prefs.allowingPlainSpeech(), mode: .act) {
             cycle = voice.beginSimulatedUtterance()
             voice.meter(0, id: cycle)
         }
@@ -487,7 +487,7 @@ extension TaskPlanTests {
         let suite = UUID().uuidString
         let prefs = UserDefaults(suiteName: suite)!
         defer { prefs.removePersistentDomain(forName: suite) }
-        let inputs = InputController(voice: voice, commands: center, defaults: prefs, listen: {})
+        let inputs = InputController(voice: voice, commands: center, defaults: prefs.allowingPlainSpeech(), mode: .act, listen: {})
         inputs.setMicrophone(true)
         defer { inputs.setMicrophone(false) }
         let id = voice.beginSimulatedUtterance()

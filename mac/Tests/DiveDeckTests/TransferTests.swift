@@ -767,7 +767,7 @@ final class TransferTests: XCTestCase {
         let voice = VoiceSession(log: center.log)
         let suite = UUID().uuidString
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        let inputs = InputController(voice: voice, commands: center, defaults: try XCTUnwrap(UserDefaults(suiteName: suite)),
+        let inputs = InputController(voice: voice, commands: center, defaults: try XCTUnwrap(UserDefaults(suiteName: suite)).allowingPlainSpeech(), mode: .act,
                                      listen: {})
         inputs.setMicrophone(true)
         defer { inputs.setMicrophone(false); center.cancel() }
@@ -916,7 +916,7 @@ final class TransferTests: XCTestCase {
         let voice = VoiceSession(log: center.log)
         let suite = "DiveDeckSpeechTests." + UUID().uuidString
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        let input = InputController(voice: voice, commands: center, defaults: try XCTUnwrap(UserDefaults(suiteName: suite)),
+        let input = InputController(voice: voice, commands: center, defaults: try XCTUnwrap(UserDefaults(suiteName: suite)).allowingPlainSpeech(), mode: .act,
                                     listen: {})
         input.setMicrophone(true)
         defer { input.setMicrophone(false); center.cancel() }
@@ -1157,7 +1157,7 @@ final class TransferTests: XCTestCase {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let input = InputController(voice: voice, commands: center, defaults: defaults, listen: {})
+        let input = InputController(voice: voice, commands: center, defaults: defaults.allowingPlainSpeech(), mode: .act, listen: {})
         XCTAssertFalse(input.speakReplies)
         var captions = [String]()
         let listener = voice.$taskStatus.sink { captions.append($0) }

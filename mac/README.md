@@ -4,6 +4,8 @@
 
 ## Install Dive Deck
 
+The DMG below is the original project’s app, without this fork’s safety changes. For this fork, use the zip from its own Releases page. It isn’t notarized, so approve it in **System Settings → Privacy & Security** the first time.
+
 On macOS 14 or later, [download the universal DMG](https://github.com/techman44/dive-deck-mac/releases/download/v0.2.0/DiveDeck-0.2.0-universal.dmg) for Apple silicon and Intel. Open it and drag **Dive Deck** to **Applications**. Eject the disk image and open Dive Deck from Applications. You can use this copy without Xcode.
 
 To check the download, save `SHA256SUMS.txt` from the [same release](https://github.com/techman44/dive-deck-mac/releases/tag/v0.2.0) in the folder with the DMG. In Terminal, change to that folder and run `shasum -a 256 -c SHA256SUMS.txt`. The DMG should report `OK`.
@@ -60,7 +62,7 @@ In **System Settings → Privacy & Security**, grant the installed copy of Dive 
 | Microphone and Speech Recognition | On-device transcription on supported Macs and languages. You can use typed tasks without either permission. |
 | Local Network | May be requested when connecting to a server on your network. |
 
-**Control–Space** focuses the task field. If macOS already uses it to change input sources, open Controls from the menu or use **⇧⌘D** in Dive Deck. The gear menu controls **Microphone at launch**, **Screen at launch**, **Show action pointer**, **Use model** and **Speak replies** where supported.
+**Control–Space** focuses the task field. If macOS already uses it to change input sources, open Controls from the menu or use **⇧⌘D** in Dive Deck. The gear menu controls **Microphone at launch**, **Screen at launch**, **Show action pointer**, **Require “Hey Dive Deck”**, **Action speed**, **Use model** and **Speak replies** where supported.
 
 The mode menu beside **Mac tasks** controls both voice and typed requests. Choose **Act** and turn on **Use model** to run multi-step tasks. The button reads **Run task**. **Watch** and **Guide** offer local commands. For a first check, open the sample apps with `./mac/demo.sh`, use the [example request](../README.md), and check for 19°C, partly cloudy and 27 km/h in the new note. Keep the target window visible and avoid typing into it during the task. The notebook keeps its text only until you close the sample app.
 
@@ -70,7 +72,7 @@ Click the checklist in Live tuning or the step number in the floating panel. A f
 
 ## Talk while a task is running
 
-In **Act** with **Use model** on, leave the microphone on. Speak normally and pause for about two seconds between requests. You can also click **Finish** to end a phrase. There is no wake phrase. To type an update, press **Control–Space**, enter your correction and press Return. Press Esc to leave the draft and continue without sending it. If the correction field is empty, a spoken correction lets the task continue. If you have already typed something, Dive Deck keeps the text and waits for Return or Esc before its next action.
+In **Act** with **Use model** on, leave the microphone on. Speak normally and pause for about two seconds between requests. You can also click **Finish** to end a phrase. Start each request, including corrections, with “Hey Dive Deck”. “Stop” works on its own. You can turn the wake phrase off in **Preferences**. To type an update, press **Control–Space**, enter your correction and press Return. Press Esc to leave the draft and continue without sending it. If the correction field is empty, a spoken correction lets the task continue. If you have already typed something, Dive Deck keeps the text and waits for Return or Esc before its next action.
 
 - If the target is wrong, try “No, use the other window.” When Dive Deck detects new words it can hold the next action, check the correction against the active request and plan again. An action already sent might still finish.
 - If a draft has just appeared, try “Use a sentence instead of a list. Keep the rest the same.” During the same task Dive Deck can revise the text it entered in a blank document. It checks the same app, window, field and exact previous text. If you edited that text, it leaves your version alone. A retry after the task stops needs a fresh target.

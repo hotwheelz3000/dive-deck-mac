@@ -45,13 +45,14 @@ struct PointerTravel {
         try ActionBoundary.check()
         guard duration > 0 else { try render(target); return }
         try render(start)
+        let travel = duration * ActionSpeed.current.scale
         let began = ProcessInfo.processInfo.systemUptime
         while true {
             try await Task.sleep(for: .milliseconds(16))
             try ActionBoundary.check()
             let elapsed = ProcessInfo.processInfo.systemUptime - began
-            guard elapsed < duration else { break }
-            try render(position(at: elapsed / duration))
+            guard elapsed < travel else { break }
+            try render(position(at: elapsed / travel))
         }
         try render(target)
     }

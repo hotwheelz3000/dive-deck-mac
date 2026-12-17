@@ -47,6 +47,7 @@ struct MenuBar: View {
     @ObservedObject var commands: CommandCenter
     @ObservedObject var inputs: InputController
     @AppStorage("showActionPointer") private var showActionPointer = true
+    @AppStorage(ActionSpeed.key) private var speed = ActionSpeed.balanced.rawValue
     let openLog: () -> Void
     let openTuning: () -> Void
     let stop: () -> Void
@@ -84,12 +85,17 @@ struct MenuBar: View {
                     Toggle("Microphone at launch", isOn: $inputs.microphoneAtLaunch)
                     Divider()
                     Toggle("Show action pointer", isOn: $showActionPointer)
+                    Toggle("Require “Hey Dive Deck”", isOn: $inputs.requireWakePhrase)
+                    Picker("Action speed", selection: $speed) {
+                        ForEach(ActionSpeed.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
+                    }
                     if commands.mode == .act {
                         Toggle("Use model", isOn: $commands.useModel).disabled(commands.busy)
                     }
                     if commands.modelTasksEnabled && session.provider.supportsSpeech {
                         Toggle("Speak replies", isOn: $inputs.speakReplies)
                     }
+                    if let open = commands.showPreferences { Button("Preferences…", action: open) }
                     if let open = commands.showMemory { Button("Task memory…", action: open) }
                     Button("Forget conversation") { commands.forgetConversation(eraseRecent: true) }
                         .disabled(commands.busy || !commands.hasContext)
@@ -226,7 +232,8 @@ struct MenuBar: View {
                     if enabled { typing = false }
                     inputs.setMicrophone(enabled)
                 }))
-                .help(commands.localTaskHint ?? "Speech in any app can go to the model and start tasks. Switch off to stop listening.")
+                .help(commands.localTaskHint ?? (inputs.requireWakePhrase ? "Listens for “Hey Dive Deck”. Switch between voice and typing with ⌘D."
+                    : "Speech in any app can go to the model and start tasks. Switch off to stop listening."))
             }
             Divider()
             switchRow("Screen descriptions", icon: "video", detail: session.observing ? "On" : "Off", on: Binding(

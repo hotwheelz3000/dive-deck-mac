@@ -677,6 +677,7 @@ struct ControlMap {
             guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
                                       mouseButton: .left) else { throw CommandProblem("Mouse unavailable.") }
             event.setIntegerValueField(.mouseEventClickState, value: 1)
+            SyntheticInput.mark(event)
             return event
         }
         // WindowServer must route the gesture. Events sent directly to a PID
@@ -745,6 +746,7 @@ struct ControlMap {
                                       wheel1: action == "scrollDown" ? -420 : 420, wheel2: 0, wheel3: 0)
             else { throw CommandProblem("Couldn’t create scroll event.") }
             event.location = point
+            SyntheticInput.mark(event)
             event.post(tap: .cghidEventTap)
             return
         }
@@ -756,6 +758,7 @@ struct ControlMap {
                 guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
                                           mouseButton: right ? .right : .left) else { throw CommandProblem("Mouse unavailable.") }
                 event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
+                SyntheticInput.mark(event)
                 event.post(tap: .cghidEventTap)
             }
         }
@@ -796,6 +799,7 @@ enum Shortcut {
             guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
             else { throw CommandProblem("Couldn’t create the keyboard shortcut.") }
             event.flags = flags
+            SyntheticInput.mark(event)
             event.postToPid(pid)
         }
     }

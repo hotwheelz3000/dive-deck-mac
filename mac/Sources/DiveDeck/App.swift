@@ -21,6 +21,8 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var tuningWindow: NSWindow?
     private var logWindow: NSWindow?
     private var memoryWindow: NSWindow?
+    private var preferencesWindow: NSWindow?
+    private var takeover: UserTakeover?
     private let memory = TaskMemory()
     private var subscriptions = Set<AnyCancellable>()
     private var unread = false
@@ -39,6 +41,15 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         commands.modelSession = session
         commands.memory = memory
         commands.showMemory = { [weak self] in self?.openMemory() }
+        commands.showPreferences = { [weak self] in self?.openPreferences() }
+        let takeover = UserTakeover(active: { [weak self] in self?.commands.acceptsTakeover == true },
+                                    pause: { [weak self] in self?.commands.userTookOver() },
+                                    stop: { [weak self] in
+            guard let self, self.commands.busy else { return }
+            self.commands.cancel(reason: "Stopped with Esc Esc")
+        })
+        takeover.start()
+        self.takeover = takeover
         memory.prepare()
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .receive(on: DispatchQueue.main).sink { [weak self] _ in
@@ -149,6 +160,12 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Timer.publish(every: 1, on: .main, in: .common).autoconnect()
             .sink { [weak self] _ in
                 self?.session.measure()
+                // Repeated screen descriptions also spend model calls.
+                if let self, self.session.observing, self.commands.overUsageLimit {
+                    self.session.endObservation()
+                    self.commands.descriptionsReachedLimit()
+                    self.log.record(.session, "Screen descriptions stopped", "Reached the model call limit in Preferences.")
+                }
                 self?.inputs.maintainListening()
             }.store(in: &subscriptions)
         refreshIcon()
@@ -184,6 +201,35 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         commands.setEditingUpdate(true)
         showCommandMenu()
         session.focusCommand &+= 1
+    }
+
+    /// Only while Dive Deck is active, so ⌘D keeps its meaning in other apps.
+    @objc private func switchInput() {
+        if inputs.microphone {
+            inputs.setMicrophone(false)
+            typeTask()
+        } else {
+            inputs.endTyping()
+            popover.performClose(nil)
+            inputs.setMicrophone(true)
+        }
+    }
+
+    @objc private func openPreferences() {
+        popover.performClose(nil)
+        if preferencesWindow == nil {
+            let view = PreferencesView(inputs: inputs).frame(minWidth: 460, minHeight: 480)
+                .preferredColorScheme(.dark)
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.title = "Dive Deck · Preferences"
+            window.delegate = self
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 520, height: 560))
+            window.center()
+            preferencesWindow = window
+        }
+        NSApp.activate()
+        preferencesWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func listenNow() { inputs.listenNow() }
@@ -279,6 +325,8 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             logWindow = nil
         } else if window === memoryWindow {
             memoryWindow = nil
+        } else if window === preferencesWindow {
+            preferencesWindow = nil
         }
     }
 
@@ -306,6 +354,7 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         shortcut.unregister()
+        takeover?.end()
         session.flushKey()
         session.flushDecisionKey()
         stopSession()
@@ -331,6 +380,10 @@ final class DiveDeckApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let listen = commandsMenu.addItem(withTitle: "Listen Now", action: #selector(listenNow), keyEquivalent: "l")
         listen.keyEquivalentModifierMask = [.command, .shift]
         listen.target = self
+        let change = commandsMenu.addItem(withTitle: "Switch Voice and Typing", action: #selector(switchInput), keyEquivalent: "d")
+        change.keyEquivalentModifierMask = [.command]
+        change.target = self
+        app.addItem(withTitle: "Preferences…", action: #selector(openPreferences), keyEquivalent: "").target = self
         app.addItem(withTitle: "Quit Dive Deck", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")

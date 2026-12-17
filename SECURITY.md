@@ -2,9 +2,22 @@
 
 Dive Deck can operate the currently signed-in Mac. Stay nearby while it works. Start with the two [sample apps](mac/README.md#mac-permissions-and-controls) and a non-sensitive desktop. **Act** runs supported actions automatically. A model may choose an incorrect action or trust misleading content on a page. A transcript, checklist or successful model review cannot guarantee the outcome.
 
+## Built-in limits
+
+The app enforces these itself. The model can’t approve or change them.
+
+- Every launch starts in **Guide** with the microphone off, unless you turn on **Microphone at launch**.
+- Speech must start with “Hey Dive Deck” unless you turn that off in **Preferences**. “Stop” always works.
+- Dive Deck shows a panel and waits for your click before it presses a control whose label suggests deleting, sending, paying, sharing, installing or agreeing. It also asks before Delete and Return shortcuts (Return right after filling a search field is allowed), every drag, and any click on a control without a readable label. Web links longer than five words are treated as navigation and don’t ask. No answer within a minute counts as no.
+- It won’t open or control terminals, Script Editor, Automator, Shortcuts, Hammerspoon, System Settings or common password managers. Your own typed or spoken “wallpaper settings” command can still open the Wallpaper pane.
+- Your mouse or keyboard input in another app pauses a running task.
+- After 50 model calls it asks before making more and stops repeated screen descriptions. Change the number in **Preferences**. A task can run slightly past the limit before it pauses.
+
+These limits depend on labels that apps report. A misleading label, an unusual wording, a language other than English or a terminal built into another app can get past them. Detecting your keyboard and mouse uses a system event monitor. It compares keys with Esc and Control–Space and stores nothing.
+
 ## Control the session
 
-- In **Act**, nearby speech can trigger actions without a wake phrase. **Microphone** and local screen preview start by default once permissions are granted. Use the menu gear to change the launch preferences.
+- With the wake phrase turned off, nearby speech can trigger actions in **Act**. Local screen preview starts by default once permission is granted. Use the menu gear to change the launch preferences.
 - **Mute** stops microphone input and discards speech still being recognized. Already submitted tasks and follow-ups can continue. Say “stop” while listening or click **Cancel task** to cancel them. An action already delivered to another app may still take effect.
 - **Stop session** or **Stop all** ends active work and inputs, clears working context and stops the overlays. Searchable history has its own deletion controls. **Quit** exits the app. Use macOS System Settings to revoke permissions.
 - For private conversations turn off the mic. To prevent model-driven desktop actions switch out of **Act**. Stop repeated screen descriptions separately. To avoid sending app data to a remote provider, keep the model, decision service and speech endpoint local or turn them off.
